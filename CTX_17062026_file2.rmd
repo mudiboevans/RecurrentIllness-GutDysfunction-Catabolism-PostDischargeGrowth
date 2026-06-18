@@ -1,0 +1,3240 @@
+---
+title: "Recurrent illness, persistent gut dysfunction and catabolic growth-mediator profiles constrain post-discharge growth recovery after complicated severe malnutrition"
+author: "James Njunge"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(dplyr) #"1.1.4"
+library(tidyr) #"1.3.1"
+library(haven) #"2.5.4"	
+library(officer) #"0.6.7"	
+library(forcats) #"1.0.0" 
+library(ggplot2) #"3.5.2"
+library(stringr) #"1.5.1"
+library(ggtext) #"0.1.2" 
+library(ggnewscale) #0.5.2
+library(grid) #"4.4.2"
+library(ggalluvial) #"0.12.5"
+library(scales) #"1.4.0"
+library(tibble) #"3.2.1"
+library(readxl) #"1.4.3"
+library(ComplexUpset) #"1.3.3"
+library(rlang) #"1.1.4"
+library(lavaan) #"0.6.19"
+library(openxlsx) #"4.2.7.1"
+library(cowplot) #"1.1.3" 
+library(purrr) #"1.0.2"
+library(lubridate) #"1.9.3"
+library(readr)#"2.1.5"
+library(lme4)#"1.1.35.5"
+library(lmerTest)#"3.1.3"   
+```
+
+## Data Import
+
+```{r Data Import}
+set.seed(123)
+CTX_full_cohort_hematology <- read_excel("~/Dropbox/Lina Akinyi/Data/CTX_James_data/CTX_full_cohort_hematology.xlsx")
+
+keep_ids <- unique(as.character(CTX_full_cohort_hematology$subjid))
+
+my_AEs<-read.csv( "~/Dropbox/Lina Akinyi/Data/CTX_James_data/CTX_AEdata_long.csv", stringsAsFactors = FALSE)
+my_AEs <- my_AEs[as.character(my_AEs$subjid) %in% keep_ids, ]
+
+AEs_no_fatal <- my_AEs %>%
+  filter(!grepl("fatal", outcome, ignore.case = TRUE))
+
+my_AEs <- AEs_no_fatal 
+
+Enrolmentdata <- read_dta("~/Dropbox/Lina Akinyi/Data/CTX_James_data/Enrolmentdata.dta")
+Enrolmentdata <- Enrolmentdata[as.character(Enrolmentdata$subjid) %in% keep_ids, ]
+anthro_complete <- read_dta("~/Dropbox/Lina Akinyi/Data/CTX_James_data/anthro_complete.dta")
+anthro_complete <- anthro_complete[as.character(anthro_complete$subjid) %in% keep_ids, ]
+my_SAEs<-read.csv( "~/Dropbox/Lina Akinyi/Data/CTX_James_data/CTX_SAEdata_long.csv", stringsAsFactors = FALSE)
+Selected<-read.csv( "~/Dropbox/Lina Akinyi/Data/CTX_James_data/Selected_CTX.csv", stringsAsFactors = FALSE)
+Biomarker_data<-read.csv( "~/Dropbox/Lina Akinyi/Data/CTX_James_data/Biomarker_data.csv", stringsAsFactors = FALSE)
+feeds <- read_dta("~/Dropbox/Lina Akinyi/Data/CTX_James_data/ctx_foodaid.dta")
+df_sub <- my_AEs %>%
+  filter(subjid %in% Selected$Sample_id)
+
+df_SAE_sub <- my_SAEs %>%
+  filter(subjid %in% Selected$Sample_id)
+
+df_SAE_sub <- df_SAE_sub %>%
+  mutate(onsetdate = if_else(subjid == 1711 & gastr == 1, "02mar2012", onsetdate))
+
+df_SAE_sub <- df_SAE_sub %>%
+  mutate(enddate = if_else(subjid == 1711 & gastr == 1, "15mar2012", enddate))
+
+
+removed_sae_comments <- AEs_no_fatal %>%
+  filter(!is.na(comments), grepl("SAE", comments, ignore.case = TRUE)) %>%
+  count(comments, sort = TRUE)
+
+# 1) WAZ wide (2/6/12)
+anthro_wide <- anthro_complete %>%
+  mutate(subjid = as.numeric(subjid),
+         visit  = as.integer(visit),
+         zwei   = as.numeric(zwei)) %>%
+  filter(visit %in% c(2, 6, 12)) %>%
+  group_by(subjid, visit) %>%
+  summarise(zwei = first(zwei[!is.na(zwei)]), .groups = "drop") %>%
+  pivot_wider(names_from = visit, values_from = zwei, names_prefix = "zwei")
+
+# 2) Arm lookup (one row per child)
+arm_lookup <- anthro_complete %>%
+  mutate(subjid = as.numeric(subjid)) %>%
+  filter(!is.na(arm)) %>%
+  distinct(subjid, arm) %>%
+  group_by(subjid) %>%
+  slice(1) %>%
+  ungroup()
+
+# 3) Build enrolment subset
+Enrolmentdatasubset <- Enrolmentdata %>%
+  mutate(subjid = as.numeric(subjid)) %>%
+  left_join(arm_lookup,  by = "subjid") %>%
+  left_join(anthro_wide, by = "subjid") %>%
+  dplyr::select(subjid, dateenrd, site, arm, zwei2 = zwei2, zwei6 = zwei6, zwei12 = zwei12)
+
+# 4) Join to your long data
+df_long_sub <- df_sub %>%
+  mutate(subjid = as.numeric(subjid)) %>%
+  left_join(Enrolmentdatasubset, by = "subjid")
+
+df_long_sub <- df_long_sub %>%
+  mutate(aeedate = if_else(subjid == 804 & event == 6, "20Dec2011", aeedate))
+
+df_long_sub <- df_long_sub %>%
+  mutate(aeodate = if_else(subjid == 748 & event == 6, "07nov2011", aeodate))
+
+df_long_sub <- df_long_sub %>%
+  mutate(aeedate = if_else(subjid == 748 & event == 6, "21nov2011", aeedate))
+
+df_long_sub <- df_long_sub %>%
+  mutate(aeedate = if_else(subjid == 1458 & event == 1, "18apr2012", aeedate))
+
+df_long_sub <- df_long_sub %>%
+  mutate(aeodate = if_else(subjid == 1713 & event == 3, "19sep2011", aeodate))
+
+df_long_sub <- df_long_sub %>%
+  mutate(aeedate = if_else(subjid == 1713 & event == 3, "14oct2011", aeedate))
+
+df_long_sub <- df_long_sub %>%
+  mutate(arm = if_else(subjid == 320 , 1, arm))
+
+df_long_sub <- df_long_sub %>%
+  mutate(arm = if_else(subjid == 802 , 1, arm))
+
+
+df_long_sub %>%
+  mutate(aeodate_chr = as.character(aeodate)) %>%
+  distinct(aeodate_chr) %>%
+  head(5)
+ 
+df_long_sub <- df_long_sub %>%
+  mutate(
+    ae_start   = as.Date(as.character(aeodate),    format = "%d%b%Y"),
+    ae_end     = as.Date(as.character(aeedate),  format = "%d%b%Y")  
+  )
+
+# Compute AE duration (days) for episodes with *known* end dates
+mean_dur <- df_long_sub %>%
+  filter(!is.na(ae_end)) %>%
+  mutate(ae_dur = as.numeric(ae_end - ae_start)) %>%
+  # keep reasonable durations only (0–365 days)
+  filter(ae_dur >= 0, ae_dur <= 365) %>%
+  summarise(mean_dur = mean(ae_dur, na.rm = TRUE)) %>%
+  pull(mean_dur)
+
+mean_dur
+
+followup_days <- 365   # one-year cohort
+
+ae_plot_df <- df_long_sub %>%
+  mutate(
+    # Impute missing ae_end using mean duration
+    ae_end_imp = if_else(
+      is.na(ae_end),
+      ae_start + round(mean_dur),   # add average duration (rounded)
+      ae_end
+    ),
+       # Do not allow end to exceed 1-year follow-up from enrolment
+    max_end    = dateenrd + followup_days,
+    ae_end_imp = pmin(ae_end_imp, max_end),
+   ae_dur = as.numeric(ae_end_imp - ae_start),
+
+    # Convert to days since enrolment
+    start_day = as.numeric(ae_start   - dateenrd),
+    end_day   = as.numeric(ae_end_imp - dateenrd)
+  ) %>%
+  # Optional: keep only events within the year
+  filter(start_day <= followup_days, end_day >= 0)
+
+
+# Count AEs per child
+ae_plot_df2 <- ae_plot_df %>%
+  count(subjid, name = "n_ae") %>%             # n_ae = total AEs per child
+  right_join(ae_plot_df, by = "subjid") %>%    # add count back to each episode
+  mutate(
+    child_lab = paste0(subjid, " (n=", n_ae, ")"),
+    child_id_ord = fct_reorder(child_lab, n_ae, .fun = max, .desc = TRUE)
+  )
+
+```
+
+## Full UPset plot
+
+```{r UPset plots}
+set.seed(123)
+# ---------------- helpers ----------------
+clean_txt <- function(x){
+  x <- toupper(as.character(x))
+  x <- str_replace_all(x, "[\r\n\t]", " ")
+  x <- str_replace_all(x, "\\s+", " ")
+  str_trim(x)
+}
+
+key_txt <- function(x){
+  str_replace_all(clean_txt(x), "[^A-Z0-9]", "")
+}
+
+is_test_only <- function(k){
+  k <- as.character(k)
+  str_detect(
+    k,
+    "^(RDTNEG(ATIVE)?|RDTPOS(ITIVE)?|RMTNEG(ATIVE)?|RMTPOS(ITIVE)?|RMTVE|RMTV|BSNEG|BSPOS|NEG|POS|TRACE|LEU\\+\\+\\+?|WBC\\+\\+\\+?)$"
+  )
+}
+
+# Vectorised token -> group mapping
+to_group <- function(token_raw){
+  t <- clean_txt(token_raw)
+  k <- key_txt(t)
+
+  dplyr::case_when(
+    k == "" | is_test_only(k) ~ NA_character_,
+
+    str_detect(k, "DEATH|DIED|COMMUNITYDEATH|UNKNOWNCAUSEOFDEATH") ~ "Death",
+    str_detect(k, "TBM|TUBERC|AAFB|PULMONARYTB|^TB$|PTB") ~ "TB",
+    str_detect(k, "MALARIA") ~ "Malaria",
+
+    str_detect(k, "UTI|URINARYTRACT|URINALYSIS|VULV|VAGINIT|ORCHIT|BALANIT|PHIMOSIS|URETHR") ~ "UTI/Genitourinary",
+
+    str_detect(k, "OTITIS|EARINFECTION|ADENOID|ADENOTONS|UVULECTOMY|PAROTITIS|MUMPS") ~ "ENT/Otitis/Adenoids",
+    str_detect(k, "CONJUNCT|CONJUCT|CONUCT") ~ "Conjunctivitis",
+    str_detect(k, "ORALTHRUSH|ORALCAND|CANDID") ~ "Oral candidiasis",
+
+    str_detect(k, "ANAEM|ANEM|HB|CLINICALLYPALE|PALE") ~ "Anaemia",
+    str_detect(k, "SAM|MAM|PEM|PCM|KWASH|MARASM|MALNUTR|WASTING|FAILURETOTH|FTT|OEDEMA|EDEMA") ~ "Malnutrition",
+
+    str_detect(k, "SEPSIS|BACTEREM|SEPTIC|SHOCK|RESUS|COMA") ~ "Sepsis/Shock",
+    str_detect(k, "MENING|MENENG|ENCEPHAL|ECEPHAL|CONVUL|SEIZ|EPILEP|HYDROCEPH|SHUNT|TREMOR") ~ "Neurologic",
+
+    str_detect(k, "URTI|URI|RHINIT|RHIRUTIS|CORYZA|PHARYNG|TONSIL|ARI|FLU|RUNNYNOSE|NASALCONGEST") ~ "URTI",
+    str_detect(k, "LRTI|PNEUMONIA|PNEMONIA|PNUEMONIA|BRONCHIOL|BRONCHIT|ASTHMA|WHEEZ|BRONCHOSPASM|SPASM|DYSPN|TACHYPNO|RESP") ~ "LRTI/Pneumonia",
+
+    str_detect(k, "GE|GASTRO|GASTRONTER|GASTROENTR|ENTERIT|DIARR|DYSENT|VOMIT|DEHYDR|CONSTIP|ABDOM|GERD|REFLUX") ~ "Gastrointestinal",
+
+    str_detect(k, "ABSCESS|BOIL|FURUNC|CELLULIT|IMPETIGO|PUSTUL|SCABIES|STAPH|SEPTICSPOTS|SEPTICWOUND|ULCER|STI|SORES") ~ "Skin/Soft tissue infection",
+    str_detect(k, "URTICAR|ALLERG|ECZEMA|DERMAT|ATOPIC|HIVES|RASH|TOXICEPIDERMAL|TEN|FIXEDDRUG") ~ "Allergy/Urticaria",
+
+    str_detect(k, "BURN|FRACTUR|TRAUMA|CUT|WOUND|POISON|KEROSENE|FOREIGNBODY|INJURY") ~ "Injury/Trauma",
+    str_detect(k, "TINEA|CAPITIS|RINGWORM|FUNG|HELMINTH|TAENIA|JIGGERS|LAVAMIGRANS") ~ "Fungal/Helminth/Parasite",
+    str_detect(k, "MEASLES|CHICKENPOX|CHIKENPOX|VARICEL|HEPATIT|VIRALHEPAT|JAUND") ~ "Viral illness",
+
+    TRUE ~ "Other/Unclear"
+  )
+}
+
+# ---------------- core builders ----------------
+build_long_groups <- function(ae_df, ids_vec,
+                              id_col = "subjid",
+                              diag_col = "aediagnosis"){
+
+  ids_vec <- unique(as.character(ids_vec))
+
+  ae_df %>%
+    mutate(
+      subjid = as.character(.data[[id_col]]),
+      aediagnosis = clean_txt(.data[[diag_col]])
+    ) %>%
+    filter(!is.na(subjid), subjid != "") %>%
+    filter(subjid %in% ids_vec) %>%                           # cohort filter
+    filter(!is.na(aediagnosis), aediagnosis != "") %>%
+    mutate(event_id = row_number()) %>%                       # episode id within cohort
+    separate_rows(aediagnosis, sep = "\\s*[,;/\\\\]+\\s*") %>% # split on , ; / \
+    transmute(
+      event_id,
+      subjid,
+      token_raw = clean_txt(aediagnosis),
+      diagnosis_group = to_group(token_raw)
+    ) %>%
+    filter(!is.na(diagnosis_group), diagnosis_group != "Other/Unclear") %>%
+    distinct(event_id, subjid, diagnosis_group)
+}
+
+build_incidence <- function(long_df, top_n = 17){
+  top_groups <- long_df %>%
+    count(diagnosis_group, sort = TRUE) %>%
+    slice_head(n = top_n) %>%
+    pull(diagnosis_group)
+
+  incidence <- long_df %>%
+    filter(diagnosis_group %in% top_groups) %>%
+    transmute(event_id, diagnosis_group, present = TRUE) %>%
+    pivot_wider(
+      names_from  = diagnosis_group,
+      values_from = present,
+      values_fill = FALSE
+    )
+
+  list(incidence = incidence, top_groups = top_groups)
+}
+
+# ---------------- plotting ----------------
+mode_used <- "distinct"                       # must match upset(..., mode = ...)
+size_col  <- as_name(ComplexUpset::get_size_mode(mode_used))   # e.g. "exclusive_intersection_size"
+size_sym  <- sym(size_col)
+
+plot_upset <- function(incidence, top_groups, title_txt){
+  ComplexUpset::upset(
+    incidence,
+    intersect = top_groups,
+    name = "Diagnoses",
+    height_ratio = 0.8,
+    width_ratio  = 0.2,
+    matrix = intersection_matrix(geom = geom_point(size = 1.3)),
+    base_annotations = list(
+      "Intersection size" = intersection_size(
+        text = list(size = 2.2, fontface = "bold"),
+        # numbers centered above bars; rotate vertical if >10
+        text_mapping = aes(
+          angle = ifelse(!!size_sym > 9, 90, 0),
+          hjust = -0.5
+          #vjust = 0.5
+        ),
+        mode = mode_used
+      )
+    ),
+    set_sizes = upset_set_size() + ylab("Number of episodes"),
+    mode = mode_used
+  ) +
+    ggtitle(title_txt) +
+    theme_classic() +
+    theme(
+      plot.title   = element_blank(),
+      axis.title.x = element_blank(),
+      axis.text.x  = element_blank(),
+      axis.ticks.x = element_blank(),
+      axis.text.y  = element_text(size = 7)
+    ) +
+    ylab("Diagnosis")
+}
+
+ids_full <- my_AEs %>% distinct(subjid) %>% pull(subjid)
+
+long_full <- build_long_groups(my_AEs, ids_full, id_col = "subjid", diag_col = "aediagnosis")
+
+cat("FULL:   children =", n_distinct(long_full$subjid),
+    " episodes =", n_distinct(long_full$event_id), "\n")
+
+inc_full <- build_incidence(long_full, top_n = 17)
+
+p_full <- plot_upset(inc_full$incidence, inc_full$top_groups, "Full cohort (my_AEs): AE diagnosis groups")
+
+p_full
+
+ggsave("UpSet_AE_groups_full_myAEs.pdf", p_full, width = 15, height = 5)
+
+```
+
+## Alluvial full cohort
+
+```{r Alluvial full cohort}
+set.seed(123)
+# ---- Read data ----
+Sank_All <- read.csv(
+  "~/Dropbox/Lina Akinyi/Data/CTX_James_data/CTX_study outcomes.csv",
+  stringsAsFactors = FALSE
+)
+
+# --- Make IDs/timepoints comparable in Sank_All ---
+Sank_All2 <- Sank_All %>%
+  mutate(
+    Sample_id = as.character(Sample_id),
+    Timepoint = as.character(Timepoint),
+    WAZ_num   = suppressWarnings(as.numeric(WAZ))
+  )
+
+# --- Detect columns ---
+id_col <- intersect(c("Sample_id","subjid","child_id","id"), names(anthro_complete))[1]
+tp_col <- intersect(c("Timepoint","timepoint","visit","Visit","month","tp"), names(anthro_complete))[1]
+waz_col <- intersect(c("WAZ","waz","zwei","waz_z","wazscore"), names(anthro_complete))[1]
+
+stopifnot(!is.na(id_col), !is.na(tp_col), !is.na(waz_col))
+
+# --- Build a lookup table ---
+waz_lookup <- anthro_complete %>%
+  transmute(
+    Sample_id = as.character(.data[[id_col]]),
+    tp_raw    = .data[[tp_col]],
+    WAZ_from_anthro = suppressWarnings(as.numeric(.data[[waz_col]]))
+  ) %>%
+  mutate(
+    # harmonise timepoints to ENR/M2/M6/M12
+    Timepoint = case_when(
+      as.character(tp_raw) %in% c("ENR","M2","M6","M12") ~ as.character(tp_raw),
+
+      # if tp_raw is numeric months (2/6/12) or 0 for enrolment
+      suppressWarnings(as.numeric(tp_raw)) == 0  ~ "ENR",
+      suppressWarnings(as.numeric(tp_raw)) == 2  ~ "M2",
+      suppressWarnings(as.numeric(tp_raw)) == 6  ~ "M6",
+      suppressWarnings(as.numeric(tp_raw)) == 12 ~ "M12",
+
+      # if tp_raw is visit index (1..4) mapping to ENR/M2/M6/M12
+      suppressWarnings(as.numeric(tp_raw)) == 1  ~ "ENR",
+      suppressWarnings(as.numeric(tp_raw)) == 2  ~ "M2",
+      suppressWarnings(as.numeric(tp_raw)) == 3  ~ "M6",
+      suppressWarnings(as.numeric(tp_raw)) == 4  ~ "M12",
+
+      TRUE ~ NA_character_
+    )
+  ) %>%
+  filter(!is.na(Timepoint), !is.na(WAZ_from_anthro)) %>%
+  group_by(Sample_id, Timepoint) %>%
+  summarise(WAZ_from_anthro = dplyr::first(WAZ_from_anthro), .groups = "drop")
+
+# --- Fill missing WAZ in Sank_All from anthro_complete ---
+Sank_All2 <- Sank_All2 %>%
+  left_join(waz_lookup, by = c("Sample_id","Timepoint")) %>%
+  mutate(
+    WAZ_filled = coalesce(WAZ_num, WAZ_from_anthro)
+  )
+
+# how many were filled?
+n_filled <- Sank_All2 %>%
+  summarise(n = sum(is.na(WAZ_num) & !is.na(WAZ_from_anthro), na.rm = TRUE)) %>%
+  pull(n)
+
+n_filled
+
+# replace the original WAZ column (keep numeric)
+Sank_All2 <- Sank_All2 %>%
+  mutate(WAZ = WAZ_filled) %>%
+  dplyr::select(-WAZ_num, -WAZ_from_anthro, -WAZ_filled)
+
+
+# ---- Helpers ----
+parse_utc_date <- function(x) {
+  x <- trimws(as.character(x))
+  x[x %in% c("", "NA")] <- NA_character_
+  x <- sub(" UTC$", "", x)
+  as.Date(as.POSIXct(x, format = "%Y-%m-%d %H:%M:%S", tz = "UTC"))
+}
+
+waz_cat <- function(x) {
+  dplyr::case_when(
+    is.na(x)           ~ NA_character_,
+    x >= -2            ~ "Not Underweight",
+    x < -2 & x >= -3   ~ "Moderately Underweight",
+    x < -3             ~ "Severely Underweight"
+  )
+}
+
+tp_days <- c(ENR = 0, M2 = 60, M6 = 180, M12 = 365)
+
+# ---- Build per-timepoint state ----
+anthro_states <- Sank_All2 %>%
+  mutate(
+    Sample_id = as.character(Sample_id),
+    Timepoint = factor(Timepoint, levels = c("ENR", "M2", "M6", "M12")),
+
+    WAZ = suppressWarnings(as.numeric(WAZ)),
+    waz_cat = waz_cat(WAZ),
+
+    dateenrd = parse_utc_date(dateenrd),
+    lastdate = parse_utc_date(lastdate),
+    wdate    = parse_utc_date(wdate),
+
+    dead = suppressWarnings(as.integer(dead)),
+    withdrawal = na_if(trimws(as.character(withdrawal)), "")
+  ) %>%
+  distinct(Sample_id, Timepoint, .keep_all = TRUE) %>%
+  mutate(plan_date = dateenrd + tp_days[as.character(Timepoint)]) %>%
+  mutate(
+    exit_state = case_when(
+      dead == 1 | str_detect(str_to_lower(withdrawal), "died") ~ "Died",
+      !is.na(withdrawal)                                       ~ "Withdrew",
+      TRUE                                                     ~ NA_character_
+    ),
+    state = case_when(
+  # 1) DEATH overrides everything (even if WAZ exists)
+  (dead == 1 | str_detect(str_to_lower(withdrawal), "died")) &
+    (is.na(wdate) | wdate <= plan_date) ~ "Died",
+
+  # 2) Other exits (withdrawal / lost) next
+  !is.na(exit_state) & (is.na(wdate) | wdate <= plan_date) ~ exit_state,
+
+  # 3) Then use WAZ if available
+  !is.na(waz_cat) ~ waz_cat,
+
+  # 4) No-follow-up collapsed to Withdrawn
+  !is.na(lastdate) & lastdate < plan_date ~ "Withdrew",
+
+  # 5) Otherwise missing
+  TRUE ~ "Missing WAZ"
+)
+
+  )
+
+# ---- Wide transitions then count ----
+flows <- anthro_states %>%
+  dplyr::select(Sample_id, Timepoint, state) %>%
+  pivot_wider(names_from = Timepoint, values_from = state) %>%
+  mutate(across(c(ENR, M2, M6, M12), ~ replace_na(.x, "Missing WAZ"))) %>%
+  count(ENR, M2, M6, M12, name = "n")
+
+# ---- Order strata ----
+state_levels <- c(
+  "Not Underweight",
+  "Moderately Underweight",
+  "Severely Underweight",
+  "Missing WAZ",
+  "Withdrew",
+  "Died"
+)
+
+flows <- flows %>%
+  mutate(across(c(ENR, M2, M6, M12), ~ factor(.x, levels = state_levels)))
+
+# ---- Colours ----
+base_states <- c(
+  "Not Underweight",
+  "Moderately Underweight",
+  "Severely Underweight",
+  "Withdrew",
+  "Died"
+)
+
+cols <- setNames(scales::hue_pal()(length(base_states)), base_states)
+
+# swap Normal <-> Severe underweight colours
+tmp <- cols["Not Underweight"]
+cols["Not Underweight"] <- cols["Severely Underweight"]
+cols["Severely Underweight"] <- tmp
+
+# flows palette
+flow_cols <- c(cols, "Missing WAZ" = "grey80")
+flow_cols["Died"] <- "black"     # <-- make Died flows black too
+
+# bars palette: Died bar black (same as flows now)
+bar_cols <- flow_cols
+bar_cols["Died"] <- "black"
+
+# ---- Lodes form ----
+flows_id <- flows %>% mutate(flow_id = row_number())
+
+lodes <- flows_id %>%
+  pivot_longer(cols = c(ENR, M2, M6, M12),
+               names_to = "Timepoint", values_to = "state") %>%
+  mutate(
+    Timepoint = factor(Timepoint, levels = c("ENR", "M2", "M6", "M12")),
+    state     = factor(state, levels = state_levels)
+  )
+
+# ---- Build 3 segment datasets (each coloured by SOURCE axis) ----
+seg_ENR_M2 <- lodes %>%
+  filter(Timepoint %in% c("ENR", "M2")) %>%
+  arrange(flow_id, Timepoint) %>%
+  group_by(flow_id) %>%
+  mutate(seg_fill = first(state)) %>%   # ENR
+  ungroup()
+
+seg_M2_M6 <- lodes %>%
+  filter(Timepoint %in% c("M2", "M6")) %>%
+  arrange(flow_id, Timepoint) %>%
+  group_by(flow_id) %>%
+  mutate(seg_fill = first(state)) %>%   # M2
+  ungroup()
+
+seg_M6_M12 <- lodes %>%
+  filter(Timepoint %in% c("M6", "M12")) %>%
+  arrange(flow_id, Timepoint) %>%
+  group_by(flow_id) %>%
+  mutate(seg_fill = first(state)) %>%   # M6
+  ungroup()
+
+# ---- Plot ----
+Alluv <- ggplot(lodes, aes(x = Timepoint, stratum = state, alluvium = flow_id, y = n)) +
+
+  # FLOWS (use geom_alluvium so ribbons appear reliably)
+  geom_alluvium(data = seg_ENR_M2, aes(fill = seg_fill),
+                width = 1/10, alpha = 0.85, knot.pos = 0.5, color = NA) +
+  geom_alluvium(data = seg_M2_M6,  aes(fill = seg_fill),
+                width = 1/10, alpha = 0.85, knot.pos = 0.5, color = NA) +
+  geom_alluvium(data = seg_M6_M12, aes(fill = seg_fill),
+                width = 1/10, alpha = 0.85, knot.pos = 0.5, color = NA) +
+  scale_fill_manual(values = flow_cols, guide = "none", drop = FALSE) +
+
+  # BARS
+  ggnewscale::new_scale_fill() +
+  geom_stratum(aes(fill = after_stat(stratum)), width = 1/10, color = "grey30") +
+
+  # proportions inside bars (hide very small strata)
+  geom_text(
+    stat = "stratum",
+    aes(
+      label = after_stat({
+        p <- count / ave(count, x, FUN = sum)
+        ifelse(p < 0.03, "", scales::percent(p, accuracy = 1))
+      }),
+      colour = after_stat(stratum) == "Died"
+    ),
+    size = 3
+  ) +
+  scale_colour_manual(values = c(`TRUE` = "white", `FALSE` = "black"), guide = "none") +
+
+  scale_fill_manual(values = bar_cols, name = "State", drop = FALSE) +
+
+  scale_x_discrete(
+    limits = c("ENR", "M2", "M6", "M12"),
+    labels = c("Enrolment", "Month 2", "Month 6", "Month 12"),
+    expand = c(.04, .04)
+  ) +
+  labs(x = NULL, y = "Participants") +
+  theme_minimal(base_size = 12) +
+  theme(panel.grid = element_blank())
+
+Alluv
+
+ggsave("sankey_WAZ_ENR_M2_M6_M12.pdf", Alluv, width = 12, height = 4)
+
+
+```
+
+## Illness Events and association with growth
+
+```{r Illness events and association with growth}
+
+set.seed(123)
+
+# ------------------------------------------------------------
+# 1) Read raw AE and SAE data first
+# ------------------------------------------------------------
+
+Sank_All <- read.csv(
+  "~/Dropbox/Lina Akinyi/Data/CTX_James_data/CTX_study outcomes.csv",
+  stringsAsFactors = FALSE
+)
+
+CTX_full_cohort_hematology <- read_excel("~/Dropbox/Lina Akinyi/Data/CTX_James_data/CTX_full_cohort_hematology.xlsx")
+
+keep_ids <- unique(as.character(CTX_full_cohort_hematology$subjid))
+
+my_AEs_raw <- read.csv(
+  "~/Dropbox/Lina Akinyi/Data/CTX_James_data/CTX_AEdata_long.csv",
+  stringsAsFactors = FALSE
+)
+
+my_SAEs_raw <- read.csv(
+  "~/Dropbox/Lina Akinyi/Data/CTX_James_data/CTX_SAEdata_long.csv",
+  stringsAsFactors = FALSE
+)
+
+Enrolmentdata <- read_dta("~/Dropbox/Lina Akinyi/Data/CTX_James_data/Enrolmentdata.dta")
+
+anthro_complete <- read_dta("~/Dropbox/Lina Akinyi/Data/CTX_James_data/anthro_complete.dta")
+
+Selected<-read.csv( "~/Dropbox/Lina Akinyi/Data/CTX_James_data/Selected_CTX.csv", stringsAsFactors = FALSE)
+
+anthro_complete <- anthro_complete[as.character(anthro_complete$subjid) %in% keep_ids, ]
+
+Enrolmentdata <- Enrolmentdata[as.character(Enrolmentdata$subjid) %in% keep_ids, ]
+my_AEs_raw <- my_AEs_raw[as.character(my_AEs_raw$subjid) %in% keep_ids, ]
+my_SAEs_raw <- my_SAEs_raw[as.character(my_SAEs_raw$subjid) %in% keep_ids, ]
+
+
+# ------------------------------------------------------------
+# Identify children who withdrew or were untraceable
+# Source: Sank_All$withdrawal
+# Rows labelled: "Voluntary withdrawal" or "Untraceable"
+# ------------------------------------------------------------
+
+id_col_sank <- intersect(c("subjid", "Sample_id", "id", "child_id"), names(Sank_All))[1]
+stopifnot(!is.na(id_col_sank))
+stopifnot("withdrawal" %in% names(Sank_All))
+
+withdrawal_ids <- Sank_All %>%
+  mutate(
+    subjid = as.character(.data[[id_col_sank]]),
+    withdrawal_clean = str_squish(str_to_lower(as.character(withdrawal)))
+  ) %>%
+  filter(
+    withdrawal_clean %in% c("voluntary withdrawal", "untraceable")
+  ) %>%
+  filter(!is.na(subjid), subjid != "") %>%
+  distinct(subjid)
+
+nrow(withdrawal_ids)
+withdrawal_ids
+# ------------------------------------------------------------
+# 2) Identify children who died
+#    Use AE outcome, SAE outcome, and comments where available
+# ------------------------------------------------------------
+
+death_pattern <- "fatal|death|died|dead|deceased"
+
+death_ids_AE <- my_AEs_raw %>%
+  mutate(
+    subjid = as.character(subjid),
+    outcome_chr = tolower(as.character(outcome)),
+    comments_chr = if ("comments" %in% names(.)) tolower(as.character(comments)) else NA_character_
+  ) %>%
+  filter(
+    grepl(death_pattern, outcome_chr, ignore.case = TRUE) |
+      grepl(death_pattern, comments_chr, ignore.case = TRUE)
+  ) %>%
+  distinct(subjid)
+
+death_ids_SAE <- my_SAEs_raw %>%
+  mutate(
+    subjid = as.character(subjid),
+    outcome_chr = if ("outcome" %in% names(.)) tolower(as.character(outcome)) else NA_character_,
+    comments_chr = if ("comments" %in% names(.)) tolower(as.character(comments)) else NA_character_
+  ) %>%
+  filter(
+    grepl(death_pattern, outcome_chr, ignore.case = TRUE) |
+      grepl(death_pattern, comments_chr, ignore.case = TRUE)
+  ) %>%
+  distinct(subjid)
+
+death_ids <- bind_rows(death_ids_AE, death_ids_SAE) %>%
+  distinct(subjid)
+
+nrow(death_ids)
+death_ids
+
+# ------------------------------------------------------------
+# Combine all children to exclude from non-fatal illness burden
+# ------------------------------------------------------------
+
+exclude_ids <- bind_rows(
+  death_ids %>% mutate(reason_excluded = "Died"),
+  withdrawal_ids %>% mutate(reason_excluded = "Withdrawn or untraceable")
+) %>%
+  distinct(subjid, reason_excluded)
+
+exclude_ids_any <- exclude_ids %>%
+  distinct(subjid)
+
+exclusion_summary <- exclude_ids %>%
+  count(reason_excluded, name = "n_children") %>%
+  bind_rows(
+    exclude_ids_any %>%
+      summarise(
+        reason_excluded = "Total unique excluded",
+        n_children = n()
+      )
+  )
+
+exclusion_summary
+
+# ------------------------------------------------------------
+# 3) Define survivor denominator
+# ------------------------------------------------------------
+
+analysis_ids <- tibble(subjid = as.character(keep_ids)) %>%
+  filter(!is.na(subjid), subjid != "") %>%
+  distinct() %>%
+  anti_join(exclude_ids_any, by = "subjid")
+
+nrow(analysis_ids)
+
+# ------------------------------------------------------------
+# 4) Keep only surviving children for non-fatal illness burden
+# ------------------------------------------------------------
+
+my_AEs <- my_AEs_raw %>%
+  mutate(subjid = as.character(subjid)) %>%
+  semi_join(analysis_ids, by = "subjid")
+
+my_SAEs <- my_SAEs_raw %>%
+  mutate(subjid = as.character(subjid)) %>%
+  semi_join(analysis_ids, by = "subjid")
+
+Enrolmentdata <- Enrolmentdata %>%
+  mutate(subjid = as.character(subjid)) %>%
+  semi_join(analysis_ids, by = "subjid")
+
+anthro_complete <- anthro_complete %>%
+  mutate(subjid = as.character(subjid)) %>%
+  semi_join(analysis_ids, by = "subjid")
+
+Selected <- Selected %>%
+  mutate(Sample_id = as.character(Sample_id)) %>%
+  semi_join(analysis_ids, by = c("Sample_id" = "subjid"))
+# ============================================================
+# ILLNESS EVENT ANALYSES PIPELINE (Full + Selected cohorts) -> ONE Excel workbook
+# Output: "illness_analysis_results.xlsx"
+# ============================================================
+# Notes:
+# - One illness episode = unique (subjid, event) within my_AEs
+# - Full cohort denominator = Enrolmentdata (expected n = ??)
+# - Selected cohort IDs = Selected$Sample_id (or detected), restricted to enrolled
+# - Episode dates are parsed; missing start/end are imputed using median episode duration
+# - Window assignment uses episode ONSET (start_imp) relative to enrolment (dateenrd)
+#
+# Equations:
+# - Episode duration (inclusive): dur_i = (end_i - start_i) + 1
+# - Censored duration: dur_i* = min(dur_i, 365)
+# - Window % of all Illness Epiodes: pct_w = 100 * E_w / sum_w(E_w)
+# - Illness event rate per 1,000 child-days: rate_w = 1000 * E_w / PT_w
+# - Poisson GLMM rate model:
+#     log(E[Y_ij]) = b0 + b1*I(win=61-180) + b2*I(win=181-365) + u_i + log(days_ij)
+#     IRR = exp(b)
+# - WAZ mixed model:
+#     WAZ_t = a0 + a1*AEcount_window + a2*age + a3*sex + a4*arm + a5*startWAZ_window + (1|site) + e
+# ============================================================
+
+suppressPackageStartupMessages({
+  library(dplyr)
+  library(tidyr)
+  library(stringr)
+  library(lubridate)
+  library(readr)
+  library(lme4)
+  library(lmerTest)   # p-values for lmer
+  library(ggplot2)
+})
+
+# -------------------------
+# 0) Helpers
+# -------------------------
+
+parse_ae_date <- function(x) {
+  x <- str_trim(tolower(as.character(x)))
+  x <- na_if(x, "")
+  x <- str_replace_all(x, "sept", "sep")
+  x <- str_replace_all(x, "june", "jun")
+  x <- str_replace_all(x, "july", "jul")
+  as.Date(parse_date_time(x, orders = c("dby", "dbY", "dmy", "dmY"), locale = "C"))
+}
+
+complete_case_df <- function(df, vars) {
+  df %>% filter(if_all(all_of(vars), ~ !is.na(.)))
+}
+
+fit_lmm_or_lm <- function(df, fixed_formula) {
+  df <- df %>% mutate(site = as.factor(site))
+  if (nlevels(df$site) >= 2) {
+    lmer(as.formula(paste0(deparse(fixed_formula), " + (1|site)")),
+         data = df, REML = FALSE)
+  } else {
+    lm(fixed_formula, data = df)
+  }
+}
+
+tidy_fixed_effects <- function(mod, dataset, timepoint, model_label) {
+  cf <- as.data.frame(summary(mod)$coefficients)
+  cf$term <- rownames(cf)
+  rownames(cf) <- NULL
+
+  pcol <- intersect(c("Pr(>|t|)", "Pr(>|z|)"), names(cf))[1]
+  pval <- if (!is.na(pcol)) cf[[pcol]] else NA_real_
+
+  cf %>%
+    transmute(
+      dataset = dataset,
+      timepoint = timepoint,
+      model = model_label,
+      term = term,
+      beta = Estimate,
+      se = `Std. Error`,
+      conf_low = Estimate - 1.96 * `Std. Error`,
+      conf_high = Estimate + 1.96 * `Std. Error`,
+      p_value = as.numeric(pval),
+      n = stats::nobs(mod),
+      model_type = ifelse(inherits(mod, "merMod"), "mixed (site RE)", "lm (no site RE)")
+    )
+}
+
+extract_irr_p <- function(mod, term_prefix) {
+  cf <- summary(mod)$coefficients
+  rn <- rownames(cf)
+  keep <- grep(paste0("^", term_prefix), rn)
+  if (length(keep) == 0) return(tibble())
+
+  est <- cf[keep, "Estimate"]
+  se  <- cf[keep, "Std. Error"]
+  z   <- est / se
+  p   <- 2 * pnorm(abs(z), lower.tail = FALSE)
+
+  tibble(
+    term = rn[keep],
+    logIRR = as.numeric(est),
+    IRR = exp(logIRR),
+    conf_low = exp(logIRR - 1.96 * se),
+    conf_high = exp(logIRR + 1.96 * se),
+    p_value = as.numeric(p)
+  )
+}
+
+# -------------------------
+# 1) Cohorts (DENOMINATORS) + discrepancy diagnosis
+# -------------------------
+
+full_ids <- Enrolmentdata %>%
+  transmute(subjid = as.character(subjid)) %>%
+  filter(!is.na(subjid)) %>%
+  anti_join(death_ids, by = "subjid") %>%
+  distinct()
+
+anthro_ids <- anthro_complete %>%
+  transmute(subjid = as.character(subjid)) %>%
+  filter(!is.na(subjid)) %>%
+  distinct()
+
+id_col_sel <- intersect(c("subjid", "Sample_id", "id", "child_id"), names(Selected))[1]
+stopifnot(!is.na(id_col_sel))
+
+sel_ids <- Selected %>%
+  transmute(subjid = as.character(.data[[id_col_sel]])) %>%
+  filter(!is.na(subjid)) %>%
+  distinct() %>%
+  semi_join(full_ids, by = "subjid")
+
+missing_in_anthro <- full_ids %>%
+  anti_join(anthro_ids, by = "subjid")
+
+cohort_denoms <- tibble(
+  metric = c("Enrolmentdata (Full cohort)", "anthro_complete (any record)", "Selected (within enrolled)"),
+  n = c(nrow(full_ids), nrow(anthro_ids), nrow(sel_ids))
+)
+
+# -------------------------
+# 2) Episode-level illness episodes table (unique episodes = subjid + event)
+# -------------------------
+
+ae_episodes <- my_AEs %>%
+  transmute(subjid = as.character(subjid),
+            event  = as.integer(event)) %>%
+  filter(!is.na(subjid), !is.na(event)) %>%
+  distinct(subjid, event)
+
+ep_counts <- ae_episodes %>% count(subjid, name = "n_events")
+
+# -------------------------
+# 3) Illness events totals + zero-AE proportion
+# -------------------------
+
+
+ae_totals <- bind_rows(
+  ae_episodes %>%
+    semi_join(full_ids, by = "subjid") %>%
+    summarise(dataset = "Full cohort",
+              total_AE_episodes = n(),
+              children_with_ge1_AE = n_distinct(subjid),
+              .groups = "drop"),
+  ae_episodes %>%
+    semi_join(sel_ids, by = "subjid") %>%
+    summarise(dataset = "Selected cohort",
+              total_AE_episodes = n(),
+              children_with_ge1_AE = n_distinct(subjid),
+              .groups = "drop")
+)
+
+prop_zero_AE <- bind_rows(
+  full_ids %>%
+    left_join(ep_counts, by = "subjid") %>%
+    mutate(n_events = replace_na(n_events, 0L),
+           has_zero = (n_events == 0L)) %>%
+    summarise(dataset = "Full cohort",
+              n_children = n(),
+              n_zero_AE = sum(has_zero),
+              prop_zero_AE = n_zero_AE / n_children,
+              .groups = "drop"),
+  sel_ids %>%
+    left_join(ep_counts, by = "subjid") %>%
+    mutate(n_events = replace_na(n_events, 0L),
+           has_zero = (n_events == 0L)) %>%
+    summarise(dataset = "Selected cohort",
+              n_children = n(),
+              n_zero_AE = sum(has_zero),
+              prop_zero_AE = n_zero_AE / n_children,
+              .groups = "drop")
+)
+
+cohort_summary <- ae_totals %>%
+  left_join(prop_zero_AE, by = "dataset") %>%
+  mutate(prop_zero_AE = round(prop_zero_AE, 4))
+
+# -------------------------
+# 4) Episode dates -> duration (censored at 365) + imputation
+# -------------------------
+
+ae0 <- my_AEs %>%
+  mutate(
+    subjid = as.character(subjid),
+    event  = as.integer(event),
+    start_raw = parse_ae_date(aeodate),
+    end_raw   = parse_ae_date(aeedate)
+  )
+
+
+ae_epi <- ae0 %>%
+  group_by(subjid, event) %>%
+  summarise(
+    start_dt = if (all(is.na(start_raw))) as.Date(NA) else min(start_raw, na.rm = TRUE),
+    end_dt   = if (all(is.na(end_raw)))   as.Date(NA) else max(end_raw,   na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    start_dt2 = if_else(!is.na(start_dt) & !is.na(end_dt) & end_dt < start_dt, end_dt, start_dt),
+    end_dt2   = if_else(!is.na(start_dt) & !is.na(end_dt) & end_dt < start_dt, start_dt, end_dt)
+  )
+
+ae_complete <- ae_epi %>%
+  filter(!is.na(start_dt2), !is.na(end_dt2)) %>%
+  mutate(dur = as.integer(end_dt2 - start_dt2) + 1L) %>%
+  filter(!is.na(dur), dur >= 1L)
+
+med_dur <- median(ae_complete$dur, na.rm = TRUE)
+
+ae_epi2 <- ae_epi %>%
+  mutate(
+    start_imp = case_when(
+      !is.na(start_dt2) ~ start_dt2,
+      is.na(start_dt2) & !is.na(end_dt2) ~ end_dt2 - (med_dur - 1L),
+      TRUE ~ as.Date(NA)
+    ),
+    end_imp = case_when(
+      !is.na(end_dt2) ~ end_dt2,
+      is.na(end_dt2) & !is.na(start_dt2) ~ start_dt2 + (med_dur - 1L),
+      TRUE ~ as.Date(NA)
+    ),
+    duration_days = as.integer(end_imp - start_imp) + 1L,
+    duration_cens = pmin(duration_days, 365L),
+    censored_365  = !is.na(duration_days) & duration_days > 365L
+  )
+
+summarise_duration <- function(df_episodes, cohort_label, denom_ids) {
+  n_total <- n_distinct(denom_ids$subjid)
+  n_with  <- n_distinct(df_episodes$subjid)
+  n_none  <- n_total - n_with
+
+  df_episodes %>%
+    summarise(
+      dataset = cohort_label,
+      n_children_total = n_total,
+      n_children_with_ge1_AE = n_with,
+      n_children_no_AE = n_none,
+      n_events = n(),
+      n_missing_start = sum(is.na(start_dt2)),
+      n_missing_end   = sum(is.na(end_dt2)),
+      n_censored_365  = sum(censored_365, na.rm = TRUE),
+      median_days = median(duration_cens, na.rm = TRUE),
+      q1 = as.numeric(quantile(duration_cens, 0.25, na.rm = TRUE, type = 2)),
+      q3 = as.numeric(quantile(duration_cens, 0.75, na.rm = TRUE, type = 2)),
+      .groups = "drop"
+    ) %>%
+    mutate(median_iqr = sprintf("%g (%g–%g)", median_days, q1, q3))
+}
+
+duration_out <- bind_rows(
+  summarise_duration(ae_epi2 %>% semi_join(full_ids, by = "subjid"), "Full cohort", full_ids),
+  summarise_duration(ae_epi2 %>% semi_join(sel_ids,  by = "subjid"), "Selected cohort", sel_ids)
+)
+
+# -------------------------
+# 5) AE burden per child among children with ≥1 AE (median/IQR)
+# -------------------------
+
+burden_full <- ae_episodes %>%
+  semi_join(full_ids, by = "subjid") %>%
+  count(subjid, name = "n_ae")
+
+burden_sel <- burden_full %>% semi_join(sel_ids, by = "subjid")
+
+summ_burden <- function(df, label) {
+  df %>%
+    summarise(
+      dataset = label,
+      n_children_ge1_AE = n(),
+      median_ae = median(n_ae, na.rm = TRUE),
+      q1 = as.numeric(quantile(n_ae, 0.25, na.rm = TRUE, type = 2)),
+      q3 = as.numeric(quantile(n_ae, 0.75, na.rm = TRUE, type = 2)),
+      iqr = IQR(n_ae, na.rm = TRUE, type = 2),
+      .groups = "drop"
+    ) %>%
+    mutate(median_iqr = sprintf("%g (%g–%g)", median_ae, q1, q3))
+}
+
+ae_burden_summary <- bind_rows(
+  summ_burden(burden_full, "Full cohort (children with ≥1 AE)"),
+  summ_burden(burden_sel,  "Selected cohort (children with ≥1 AE)")
+)
+
+# -------------------------
+# 6) AE timing windows (0–60, 61–180, 181–365)
+# -------------------------
+
+windows_tbl <- tibble(
+  window = c("0-60", "61-180", "181-365"),
+  start_day = c(0L, 61L, 181L),
+  end_day   = c(60L, 180L, 365L)
+) %>%
+  mutate(window_days = end_day - start_day + 1L)
+
+Enroll_ids <- Enrolmentdata %>%
+  transmute(subjid = as.character(subjid),
+            dateenrd = as.Date(dateenrd)) %>%
+  filter(!is.na(subjid), !is.na(dateenrd)) %>%
+  distinct()
+
+# Assign window to each episode using onset date (start_imp)
+ae_windows_epi <- ae_epi2 %>%
+  left_join(Enroll_ids, by = "subjid") %>%
+  mutate(
+    day_from_enrol = as.integer(start_imp - dateenrd),
+    day_from_enrol = if_else(day_from_enrol < 0L, NA_integer_, day_from_enrol),
+    window = case_when(
+      !is.na(day_from_enrol) & day_from_enrol >= 0L   & day_from_enrol <= 60L  ~ "0-60",
+      !is.na(day_from_enrol) & day_from_enrol >= 61L  & day_from_enrol <= 180L ~ "61-180",
+      !is.na(day_from_enrol) & day_from_enrol >= 181L & day_from_enrol <= 365L ~ "181-365",
+      TRUE ~ NA_character_
+    )
+  ) %>%
+  select(subjid, event, window) %>%
+  distinct()
+
+# Diagnostics: episodes excluded from analytic windows and why
+ae_windows_excluded <- ae_epi2 %>%
+  left_join(Enroll_ids, by = "subjid") %>%
+  mutate(
+    reason = case_when(
+      is.na(dateenrd) ~ "Missing enrolment date (dateenrd)",
+      is.na(start_imp) ~ "Missing/Unimputable onset date",
+      !is.na(start_imp) & !is.na(dateenrd) & (start_imp - dateenrd) < 0 ~ "Onset before enrolment (negative day)",
+      !is.na(start_imp) & !is.na(dateenrd) & (start_imp - dateenrd) > 365 ~ "Onset after day 365",
+      TRUE ~ "Not assigned (other)"
+    )
+  ) %>%
+  filter(
+    is.na(dateenrd) |
+      is.na(start_imp) |
+      (!is.na(start_imp) & !is.na(dateenrd) & ((start_imp - dateenrd) < 0 | (start_imp - dateenrd) > 365))
+  ) %>%
+  transmute(subjid, event, reason) %>%
+  distinct()
+
+window_metrics <- function(cohort_ids, cohort_label) {
+
+  cohort_den <- Enroll_ids %>%
+    semi_join(cohort_ids, by = "subjid") %>%
+    distinct(subjid)
+
+  n_children_total <- n_distinct(cohort_den$subjid)
+
+  # episode counts per window (THIS object HAS a window column)
+  ev0 <- ae_windows_epi %>%
+    semi_join(cohort_den, by = "subjid") %>%
+    filter(!is.na(window))
+
+  ev <- ev0 %>% count(window, name = "n_events")
+
+  # person-time: assumes each child contributes full window length
+  pt <- cohort_den %>%
+    crossing(windows_tbl) %>%
+    mutate(child_days = window_days) %>%
+    group_by(window, start_day, end_day, window_days) %>%
+    summarise(child_days = sum(child_days), .groups = "drop")
+
+  # children with ≥1 AE in each window
+  ch <- ev0 %>%
+    distinct(subjid, window) %>%
+    count(window, name = "n_children_ge1")
+
+  out <- windows_tbl %>%
+    left_join(pt, by = c("window", "start_day", "end_day", "window_days")) %>%
+    left_join(ev, by = "window") %>%
+    left_join(ch, by = "window") %>%
+    mutate(
+      dataset = cohort_label,
+      n_children_total = n_children_total,
+      n_events = coalesce(n_events, 0L),
+      n_children_ge1 = coalesce(n_children_ge1, 0L),
+      events_per_1000_childdays = ifelse(child_days > 0, 1000 * n_events / child_days, NA_real_),
+      pct_children_ge1 = ifelse(n_children_total > 0, 100 * n_children_ge1 / n_children_total, NA_real_)
+    ) %>%
+     mutate(
+      total_events_in_windows = sum(n_events, na.rm = TRUE),
+      pct_of_all_AEs = ifelse(total_events_in_windows > 0, 100 * n_events / total_events_in_windows, NA_real_)
+    ) %>%
+    select(
+      dataset, window, start_day, end_day, window_days,
+      n_events, pct_of_all_AEs,
+      child_days, events_per_1000_childdays,
+      n_children_total, n_children_ge1, pct_children_ge1
+    )
+
+  out
+}
+
+full_win <- window_metrics(full_ids, "Full cohort")
+sel_win  <- window_metrics(sel_ids,  "Selected cohort")
+
+ae_window_summary <- bind_rows(full_win, sel_win) %>%
+  mutate(
+    pct_of_all_AEs = round(pct_of_all_AEs, 2),
+    events_per_1000_childdays = round(events_per_1000_childdays, 2),
+    pct_children_ge1 = round(pct_children_ge1, 1)
+  )
+
+pct_check <- ae_window_summary %>%
+  group_by(dataset) %>%
+  summarise(
+    total_events_in_windows = sum(n_events),
+    sum_pct = round(sum(pct_of_all_AEs, na.rm = TRUE), 2),
+    .groups = "drop"
+  )
+
+excluded_summary <- ae_windows_excluded %>%
+  left_join(bind_rows(
+    full_ids %>% mutate(dataset = "Full cohort"),
+    sel_ids  %>% mutate(dataset = "Selected cohort")
+  ), by = "subjid") %>%
+  filter(!is.na(dataset)) %>%
+  count(dataset, reason, name = "n_episodes_excluded")
+
+# -------------------------
+# 7) Mixed-effects AE rate models (Poisson GLMM with offset) -> IRRs + p-values
+# -------------------------
+
+make_child_window_df <- function(cohort_ids) {
+
+  cohort_den <- Enroll_ids %>%
+    semi_join(cohort_ids, by = "subjid") %>%
+    distinct(subjid)
+
+  base_grid <- cohort_den %>%
+    crossing(windows_tbl %>% select(window, window_days)) %>%
+    mutate(child_days = window_days)
+
+  counts <- ae_windows_epi %>%
+    semi_join(cohort_den, by = "subjid") %>%
+    filter(!is.na(window)) %>%
+    count(subjid, window, name = "n_events")
+
+  base_grid %>%
+    left_join(counts, by = c("subjid", "window")) %>%
+    mutate(
+      n_events = coalesce(n_events, 0L),
+      window = factor(window, levels = c("0-60", "61-180", "181-365"))
+    )
+}
+
+fit_rate_models <- function(cohort_ids, cohort_label) {
+
+  df <- make_child_window_df(cohort_ids)
+
+  m_windows <- glmer(
+    n_events ~ window + offset(log(child_days)) + (1 | subjid),
+    data = df,
+    family = poisson(link = "log"),
+    control = glmerControl(optimizer = "bobyqa")
+  )
+
+  irr_windows <- extract_irr_p(m_windows, "window") %>%
+    mutate(dataset = cohort_label,
+           comparison = "Ref=0-60; vs 61-180 and 181-365") %>%
+    select(dataset, comparison, term, IRR, conf_low, conf_high, p_value)
+
+  df2 <- df %>%
+    mutate(period = if_else(as.character(window) == "0-60", "0-60", "61-365")) %>%
+    group_by(subjid, period) %>%
+    summarise(
+      n_events = sum(n_events),
+      child_days = sum(child_days),
+      .groups = "drop"
+    ) %>%
+    mutate(period = factor(period, levels = c("0-60", "61-365")))
+
+  m_rest <- glmer(
+    n_events ~ period + offset(log(child_days)) + (1 | subjid),
+    data = df2,
+    family = poisson(link = "log"),
+    control = glmerControl(optimizer = "bobyqa")
+  )
+
+  irr_rest <- extract_irr_p(m_rest, "period") %>%
+    mutate(dataset = cohort_label,
+           comparison = "Ref=0-60; vs 61-365") %>%
+    select(dataset, comparison, term, IRR, conf_low, conf_high, p_value)
+
+  bind_rows(irr_windows, irr_rest)
+}
+
+IRR_all <- bind_rows(
+  fit_rate_models(full_ids, "Full cohort"),
+  fit_rate_models(sel_ids,  "Selected cohort")
+) %>%
+  mutate(
+    IRR = round(IRR, 3),
+    conf_low = round(conf_low, 3),
+    conf_high = round(conf_high, 3),
+    p_value = signif(p_value, 3)
+  )
+
+# -------------------------
+# 8) AE burden in preceding window -> subsequent WAZ (time-varying start WAZ)
+# -------------------------
+
+Enroll_base <- Enrolmentdata %>%
+  transmute(
+    subjid   = as.character(subjid),
+    dateenrd = as.Date(dateenrd),
+    agemonth = suppressWarnings(as.numeric(agemonth)),
+    sex      = as.factor(sex),
+    site     = as.factor(site),
+    zwei0    = suppressWarnings(as.numeric(zwei0))
+  ) %>%
+  filter(!is.na(subjid), !is.na(dateenrd)) %>%
+  distinct()
+
+arm_by_child <- anthro_complete %>%
+  transmute(subjid = as.character(subjid),
+            arm = as.factor(arm)) %>%
+  group_by(subjid) %>%
+  summarise(arm = arm[which(!is.na(arm))[1]], .groups = "drop")
+
+waz_by_visit <- anthro_complete %>%
+  transmute(subjid = as.character(subjid),
+            visit  = as.integer(visit),
+            waz    = suppressWarnings(as.numeric(zwei))) %>%
+  filter(visit %in% c(0, 2, 6, 12)) %>%
+  group_by(subjid, visit) %>%
+  summarise(waz = waz[which(!is.na(waz))[1]], .groups = "drop") %>%
+  mutate(tp = case_when(
+    visit == 0  ~ "waz_0m",
+    visit == 2  ~ "waz_2m",
+    visit == 6  ~ "waz_6m",
+    visit == 12 ~ "waz_12m",
+    TRUE ~ NA_character_
+  )) %>%
+  select(subjid, tp, waz) %>%
+  pivot_wider(names_from = tp, values_from = waz) %>%
+  left_join(Enroll_base %>% select(subjid, zwei0), by = "subjid") %>%
+  mutate(waz_0m = coalesce(zwei0, waz_0m)) %>%
+  select(-zwei0)
+
+# AE counts mapped to 0-2m / 2-6m / 6-12m
+ae_counts_windows <- ae_windows_epi %>%
+  mutate(window2 = recode(window,
+                          "0-60" = "ae_0_2m",
+                          "61-180" = "ae_2_6m",
+                          "181-365" = "ae_6_12m",
+                          .default = NA_character_)) %>%
+  filter(!is.na(window2)) %>%
+  distinct(subjid, event, window2) %>%
+  count(subjid, window2, name = "n_ae") %>%
+  pivot_wider(names_from = window2, values_from = n_ae, values_fill = 0L)
+
+analysis_df <- Enroll_base %>%
+  left_join(arm_by_child, by = "subjid") %>%
+  left_join(ae_counts_windows, by = "subjid") %>%
+  left_join(waz_by_visit, by = "subjid") %>%
+  mutate(
+    ae_0_2m  = coalesce(ae_0_2m,  0L),
+    ae_2_6m  = coalesce(ae_2_6m,  0L),
+    ae_6_12m = coalesce(ae_6_12m, 0L),
+    start_waz_0_2m  = waz_0m,
+    start_waz_2_6m  = waz_2m,
+    start_waz_6_12m = waz_6m
+  )
+
+fit_adjusted_models_extract_terms <- function(cohort_ids, cohort_label) {
+
+  dat <- analysis_df %>% semi_join(cohort_ids, by = "subjid")
+
+  specs <- tibble(
+    timepoint = c("2m",      "6m",      "12m"),
+    outcome   = c("waz_2m",  "waz_6m",  "waz_12m"),
+    exposure  = c("ae_0_2m", "ae_2_6m", "ae_6_12m"),
+    startwaz  = c("start_waz_0_2m", "start_waz_2_6m", "start_waz_6_12m")
+  )
+
+  bind_rows(lapply(seq_len(nrow(specs)), function(i) {
+    tp <- specs$timepoint[i]
+    y  <- specs$outcome[i]
+    x  <- specs$exposure[i]
+    sw <- specs$startwaz[i]
+
+    vars_adj <- c(y, x, sw, "agemonth", "sex", "arm", "site")
+
+    df_adj <- dat %>%
+      select(subjid, site, agemonth, sex, arm, all_of(sw), all_of(y), all_of(x)) %>%
+      complete_case_df(vars_adj)
+
+    fixed_form <- as.formula(paste0(y, " ~ ", x, " + agemonth + sex + arm + ", sw))
+
+    mod <- fit_lmm_or_lm(df_adj, fixed_form)
+
+    tidy_fixed_effects(mod, dataset = cohort_label, timepoint = tp, model_label = "Adjusted") %>%
+      mutate(start_waz_term = sw)
+  }))
+}
+
+adj_terms_all <- bind_rows(
+  fit_adjusted_models_extract_terms(full_ids, "Full cohort"),
+  fit_adjusted_models_extract_terms(sel_ids,  "Selected cohort")
+) %>%
+  mutate(
+    beta = round(beta, 3),
+    se = round(se, 3),
+    conf_low = round(conf_low, 3),
+    conf_high = round(conf_high, 3),
+    p_value = signif(p_value, 3)
+  )
+
+adj_terms_AE <- adj_terms_all %>%
+  filter(str_detect(term, "^ae_")) %>%
+  arrange(dataset, timepoint, term)
+
+adj_terms_confounders <- adj_terms_all %>%
+  filter(term != "(Intercept)") %>%
+  filter(!str_detect(term, "^ae_")) %>%
+  arrange(dataset, timepoint, term)
+
+# -------------------------
+# 9) Write ONE Excel workbook (combined sheets)
+# -------------------------
+
+
+readme_notes <- tibble(
+  section = c("Cohorts/denominators", "Episode definition", "Duration", "Window summaries",
+              "Rate models (Poisson GLMM)", "WAZ models (linear mixed)"),
+  notes = c(
+    "Full cohort = Enrolmentdata; Selected IDs restricted to enrolled; IDs missing in anthro_complete reported.",
+    "One AE episode = unique (subjid, event).",
+    "dur_i = (end_i - start_i) + 1; dur_i* = min(dur_i,365); missing start/end imputed using median(dur_i) if one side observed.",
+    "pct_w = 100*E_w/sum(E_w) across the three windows; rate_w = 1000*E_w/PT_w; PT assumes full window-days for all children.",
+    "log(E[Y_ij]) = b0 + b1*I(61-180) + b2*I(181-365) + u_i + log(days_ij); IRR = exp(b).",
+    "WAZ_t = a0 + a1*AEcount_window + a2*age + a3*sex + a4*arm + a5*startWAZ_window + (1|site) + e; complete-case per timepoint."
+  )
+)
+
+if (!requireNamespace("writexl", quietly = TRUE)) {
+  stop("Please install writexl: install.packages('writexl')")
+}
+
+writexl::write_xlsx(
+  list(
+    README_notes = readme_notes,
+    Denominators = cohort_denoms,
+    Cohort_summary = cohort_summary,
+    Missing_in_anthro_complete = missing_in_anthro,
+    Episode_duration = duration_out,
+    Burden_per_child = ae_burden_summary,
+    AE_windows = ae_window_summary,
+    AE_windows_checks = pct_check,
+    AE_windows_excluded = excluded_summary,
+    AE_rate_models_IRR = IRR_all,
+    WAZ_models_all_terms = adj_terms_all,
+    WAZ_models_AE_only = adj_terms_AE,
+    WAZ_models_confounders = adj_terms_confounders
+  ),
+  path = "Illness_analysis_results.xlsx"
+)
+
+message("Saved: Illness_analysis_results.xlsx")
+
+# -------------------------
+# 10) Histogram: AE episodes per child (Full cohort)
+# -------------------------
+events_per_child_full <- full_ids %>%
+  left_join(ep_counts, by = "subjid") %>%
+  mutate(n_events = replace_na(n_events, 0L))
+
+p_events_hist_full <- ggplot(events_per_child_full, aes(x = n_events)) +
+  geom_histogram(binwidth = 1, boundary = -0.5, color = "white") +
+  labs(
+    x = "Illness episodes per child",
+    y = "Number of children"
+    #title = "AE episodes per child"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    axis.title = element_text(size = 14),
+    axis.text  = element_text(size = 12),
+    plot.title = element_text(size = 14, face = "bold", hjust = 0),
+    panel.grid.minor = element_blank()
+  )
+
+print(p_events_hist_full)
+
+ggsave(
+  filename = "Illness_events_per_child_hist.pdf",
+  plot = p_events_hist_full,
+  width = 5, height = 3.5, dpi = 300
+)
+
+message("Saved histogram: Illness_events_per_child_full_hist.png")
+
+```
+
+```{r SEM}
+set.seed(123)
+
+feed_vars_02 <- c("foodaid1", "foodaid2")
+feed_vars_26 <- c("foodaid3", "foodaid4", "foodaid5", "foodaid6")
+
+feeds_summary <- feeds %>%
+  mutate(
+    # Any feeds received in 0–2m
+    Feed02_any = case_when(
+      if_all(all_of(feed_vars_02), is.na) ~ NA_integer_,                # all missing -> NA
+      if_any(all_of(feed_vars_02), ~ as.numeric(.) == 1) ~ 1L,          # any Yes -> 1
+      TRUE ~ 0L                                                        # otherwise -> 0
+    ),
+
+    # Any feeds received in 2–6m
+    Feed26_any = case_when(
+      if_all(all_of(feed_vars_26), is.na) ~ NA_integer_,
+      if_any(all_of(feed_vars_26), ~ as.numeric(.) == 1) ~ 1L,
+      TRUE ~ 0L
+    ),
+
+    # (Optional) number of feed contacts in each period
+    Feed02_n = if_else(
+      if_all(all_of(feed_vars_02), is.na),
+      NA_integer_,
+      rowSums(sapply(across(all_of(feed_vars_02)), function(x) as.numeric(x) == 1), na.rm = TRUE)
+    ),
+    Feed26_n = if_else(
+      if_all(all_of(feed_vars_26), is.na),
+      NA_integer_,
+      rowSums(sapply(across(all_of(feed_vars_26)), function(x) as.numeric(x) == 1), na.rm = TRUE)
+    )
+  ) %>%
+  dplyr::select(subjid, Feed02_any, Feed26_any, Feed02_n, Feed26_n)
+
+
+
+enr<-read.csv( "~/Dropbox/Lina Akinyi/Data/CTX_James_data/Enrolment PCA data.csv", stringsAsFactors = FALSE)
+
+m2<-read.csv( "~/Dropbox/Lina Akinyi/Data/CTX_James_data/Month 2 PCA data.csv", stringsAsFactors = FALSE)
+
+m6<-read.csv( "~/Dropbox/Lina Akinyi/Data/CTX_James_data/Month 6 PCA data.csv", stringsAsFactors = FALSE)
+
+# 1) Stack (long)
+all_long <- bind_rows(enr, m2, m6) %>%
+  mutate(Timepoint = factor(Timepoint, levels = c("ENR","M2","M6"))) %>%
+  arrange(Sample_id, Timepoint)
+
+# 2) Identify "static" columns that should not change over time
+static_vars <- c("sex", "site", "Group", "arm")
+
+# 3) Check that static vars are consistent within each Sample_id
+inconsist <- all_long %>%
+  group_by(Sample_id) %>%
+  summarise(across(all_of(static_vars), ~ n_distinct(na.omit(.)), .names = "nd_{.col}"),
+            .groups = "drop") %>%
+  filter(if_any(starts_with("nd_"), ~ .x > 1))
+
+if (nrow(inconsist) > 0) {
+  print(inconsist)
+  stop("Some 'static' variables vary across timepoints for the same Sample_id. Fix before merging.")
+}
+
+# 4) Create a static table (keep one value per participant)
+static_df <- all_long %>%
+  group_by(Sample_id) %>%
+  summarise(
+    across(all_of(static_vars), ~ first(na.omit(.))),
+    # Baseline covariates (use ENR if available; otherwise first non-missing)
+    age0 = dplyr::coalesce(first(age[Timepoint == "ENR"]), first(na.omit(age))),
+    .groups = "drop"
+  )
+
+# 5) Wide pivot of all time-varying measures
+measure_vars <- setdiff(names(all_long), c("Sample_id", "Timepoint", static_vars))
+
+wide_df <- all_long %>%
+  dplyr::select(Sample_id, Timepoint, all_of(measure_vars)) %>%
+  pivot_wider(
+    names_from  = Timepoint,
+    values_from = all_of(measure_vars),
+    names_sep   = "_"
+  )
+
+# 6) Final wide dataset
+df_wide <- static_df %>%
+  left_join(wide_df, by = "Sample_id") %>%
+  arrange(Sample_id)
+
+df_wide
+df_wide <- df_wide %>%
+  dplyr::select(-starts_with("X"))
+
+# windows in days since enrolment
+w1_start <- 0;   w1_end <- 60     # 0–2 months
+w2_start <- 61;  w2_end <- 180    # 2–6 months
+
+ae_win_summary <- ae_plot_df %>%
+  # keep events that overlap the 0–180d period at all
+  filter(end_day > w1_start, start_day < w2_end) %>%
+  mutate(
+    # count events ONCE by START day
+    win_start = case_when(
+      start_day >= w1_start & start_day <  w1_end ~ "0_2m",
+      start_day >= w2_start & start_day <= w2_end ~ "2_6m",
+      TRUE ~ NA_character_
+    ),
+
+    # days ill: allocate by OVERLAP with each window (can contribute to both)
+    days_ill_0_2m = pmax(0, pmin(end_day, w1_end) - pmax(start_day, w1_start)),
+    days_ill_2_6m = pmax(0, pmin(end_day, w2_end) - pmax(start_day, w2_start))
+  ) %>%
+  group_by(subjid) %>%
+  summarise(
+    n_ae_0_2m     = sum(win_start == "0_2m", na.rm = TRUE),
+    n_ae_2_6m     = sum(win_start == "2_6m", na.rm = TRUE),
+    days_ill_0_2m = sum(days_ill_0_2m, na.rm = TRUE),
+    days_ill_2_6m = sum(days_ill_2_6m, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# Join to df_wide and fill missing with 0
+cols_to_fill <- c("n_ae_0_2m","n_ae_2_6m","days_ill_0_2m","days_ill_2_6m")
+
+df_wide <- df_wide %>%
+  mutate(Sample_id = as.numeric(Sample_id)) %>%
+  left_join(ae_win_summary, by = c("Sample_id" = "subjid")) %>%
+  mutate(across(any_of(cols_to_fill), ~ replace_na(.x, 0)))
+
+# quick check
+df_wide %>% dplyr::select(Sample_id, any_of(cols_to_fill)) %>% head()
+
+df_wide <- df_wide %>%
+  dplyr::select(-starts_with("AE"))
+
+# ---- join into df_wide ----
+df_wide <- df_wide %>%
+  mutate(Sample_id = as.numeric(Sample_id)) %>%
+  left_join(feeds_summary, by = c("Sample_id" = "subjid"))
+
+
+
+# ============================================================
+# INTERVAL-SPECIFIC SEM WORKFLOW
+# - Excludes feeds
+# - Excludes EndoCab
+# - Keeps WAZ tracking only
+# - Assumes Perm and cd14 are already log-transformed upstream
+# - Adds the preferred refinements:
+#     0->2:  WAZ0 ~~ sex, infl2_pc1 ~ Perm2
+#     2->6:  infl6_pc1 ~ Perm6
+# ============================================================
+
+# ------------------------------------------------------------
+# 1) Build SEM-ready dataset from df_wide
+#    (Skip if df_sem already exists exactly as needed)
+# ------------------------------------------------------------
+df_sem <- df_wide %>%
+  mutate(
+    age = age0,
+    sex_bin = case_when(
+      tolower(sex) %in% c("male", "m")   ~ 1,
+      tolower(sex) %in% c("female", "f") ~ 0,
+      TRUE                               ~ NA_real_
+    ),
+    CTX = ifelse(
+      grepl("ctx|cotrimoxazole|co-?trimoxazole", arm, ignore.case = TRUE),
+      1, 0
+    ),
+    Ill02 = n_ae_0_2m,
+    Ill26 = n_ae_2_6m
+  ) %>%
+  transmute(
+    Sample_id,
+    age,
+    sex = sex_bin,
+    CTX,
+
+    WAZ0 = WAZ_ENR,
+    WAZ2 = WAZ_M2,
+    WAZ6 = WAZ_M6,
+
+    # already log-transformed upstream
+    Perm0 = IFABP_ENR,
+    Perm2 = IFABP_M2,
+    Perm6 = IFABP_M6,
+    cd14_0 = CD14_ENR,
+    cd14_2 = CD14_M2,
+    cd14_6 = CD14_M6,
+
+    infl0_pc1 = SI1_ENR,
+    infl0_pc2 = SI2_ENR,
+    infl2_pc1 = SI1_M2,
+    infl2_pc2 = SI2_M2,
+    infl6_pc1 = SI1_M6,
+    infl6_pc2 = SI2_M6,
+
+    gm0_pc1 = GM1_ENR,
+    gm0_pc2 = GM2_ENR,
+    gm0_pc3 = GM3_ENR,
+    gm2_pc1 = GM1_M2,
+    gm2_pc2 = GM2_M2,
+    gm2_pc3 = GM3_M2,
+    gm6_pc1 = GM1_M6,
+    gm6_pc2 = GM2_M6,
+    gm6_pc3 = GM3_M6,
+
+    Ill02,
+    Ill26
+  ) %>%
+  mutate(
+    age = as.numeric(scale(age)),
+    Ill02_t = log1p(Ill02),
+    Ill26_t = log1p(Ill26),
+    Ill02_tz = as.numeric(scale(Ill02_t)),
+    Ill26_tz = as.numeric(scale(Ill26_t))
+  )
+
+df_sem <- df_sem %>%
+  mutate(
+    infl2_pc1 = -infl2_pc1,
+    infl0_pc2 = -infl0_pc2,
+    infl2_pc2 = -infl2_pc2,
+    infl6_pc2 = -infl6_pc2,
+     gm0_pc3 = -gm0_pc3,
+    gm2_pc1 = -gm2_pc1,
+    gm2_pc2 = -gm2_pc2
+  )
+
+
+# quick checks
+summary(df_sem)
+anyNA(df_sem$sex)
+table(df_sem$CTX, useNA = "ifany")
+
+# ------------------------------------------------------------
+# 2) MODEL 1: Baseline -> 2 months
+#    Adds:
+#      - WAZ0 ~~ sex
+#      - infl2_pc1 ~ Perm2
+# ------------------------------------------------------------
+model_0_2_refined <- "
+# -------------------------
+# Illness burden in interval 0-2m
+# -------------------------
+Ill02_tz ~ WAZ0 + CTX + age + sex
+
+# -------------------------
+# Gut biology in interval 0-2m
+# -------------------------
+Perm2 ~ Perm0 +  Ill02_tz + CTX + age 
+cd14_2 ~ cd14_0 + Perm2 + Ill02_tz + CTX + age 
+
+# -------------------------
+# 2m inflammation
+# preferred added path: infl2_pc1 ~ Perm2
+# -------------------------
+infl2_pc1 ~ infl0_pc1 + Perm2 + cd14_2 + Ill02_tz + sex + age
+infl2_pc2 ~ infl0_pc2 + cd14_2 + Ill02_tz + CTX + sex + age
+
+
+# -------------------------
+# 2m growth mediators
+# -------------------------
+
+gm2_pc1 ~ gm0_pc1 + infl2_pc1 + infl2_pc2 + Ill02_tz + age + sex + gm0_pc2
+
+gm2_pc2 ~ gm0_pc2 + infl2_pc1 + infl2_pc2 + age + sex + gm0_pc1 
+
+gm2_pc3 ~ infl2_pc1 + infl2_pc2 + age + sex + gm0_pc1 
+
+
+# -------------------------
+# 2m WAZ outcome
+# -------------------------
+WAZ2 ~ WAZ0 + Ill02_tz + 
+       gm2_pc1 + gm2_pc2 + gm2_pc3 + age + sex
+
+# -------------------------
+# Within-timepoint residual covariances
+# -------------------------
+
+
+# -------------------------
+# Baseline covariance supported by MI
+# -------------------------
+WAZ0 ~~ sex
+WAZ0 ~~ infl0_pc2
+Perm0 ~~ cd14_0 + infl0_pc1 + gm0_pc1
+cd14_0 ~~ infl0_pc2
+infl0_pc2 ~~ gm0_pc1
+age ~~ infl0_pc2
+sex ~~ cd14_0 + infl0_pc2
+cd14_2	~~	age
+# -------------------------
+# Randomization independence constraints
+# -------------------------
+CTX ~~ 0*WAZ0
+CTX ~~ 0*age
+CTX ~~ 0*sex
+"
+
+fit_0_2_refined <- sem(
+  model_0_2_refined,
+  data = df_sem,
+  missing = "fiml",
+  estimator = "MLR",
+  fixed.x = FALSE,
+  meanstructure = TRUE
+)
+
+cat('\n================ MODEL 0 -> 2 MONTHS (REFINED) ================\n')
+summary(fit_0_2_refined, standardized = TRUE, fit.measures = TRUE, rsquare = TRUE)
+
+fitmeasures(
+  fit_0_2_refined,
+  c("chisq.scaled", "df.scaled", "pvalue.scaled",
+    "cfi.robust", "tli.robust", "rmsea.robust", "srmr",
+    "aic", "bic")
+)
+
+pe_0_2_refined  <- parameterEstimates(fit_0_2_refined, standardized = TRUE, ci = TRUE)
+std_0_2_refined <- standardizedSolution(fit_0_2_refined)
+vt_0_2_refined  <- varTable(fit_0_2_refined)
+mi_0_2_refined  <- modindices(fit_0_2_refined)
+
+write.csv(as.data.frame(pe_0_2_refined),  "1SEM_0_2_refined_parameterEstimates.csv", row.names = FALSE)
+write.csv(as.data.frame(std_0_2_refined), "1SEM_0_2_refined_standardizedSolution.csv", row.names = FALSE)
+write.csv(as.data.frame(vt_0_2_refined),  "1SEM_0_2_refined_varTable.csv", row.names = FALSE)
+write.csv(as.data.frame(mi_0_2_refined),  "1SEM_0_2_refined_modindices.csv", row.names = FALSE)
+
+
+std_sol <- standardizedSolution(
+  fit_0_2_refined,
+  se = TRUE,
+  zstat = TRUE,
+  pvalue = TRUE,
+  ci = TRUE
+)
+
+
+forest_reg_std_ci <- std_sol %>%
+  as_tibble() %>%
+  filter(op == "~") %>%
+  mutate(
+    estimate = est.std,
+    path = paste0(rhs, " \u2192 ", lhs),
+    sig = case_when(
+      pvalue < 0.001 ~ "***",
+      pvalue < 0.01  ~ "**",
+      pvalue < 0.05  ~ "*",
+      pvalue < 0.10  ~ "\u2020",
+      TRUE ~ ""
+    ),
+    outcome_group = lhs
+  ) %>%
+  arrange(lhs, estimate) %>%
+  mutate(
+    path = fct_inorder(path)
+  )
+
+p_std_ci <- ggplot(
+  forest_reg_std_ci,
+  aes(x = estimate, y = path)
+) +
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    linewidth = 0.4
+  ) +
+  geom_errorbarh(
+    aes(
+      xmin = ci.lower,
+      xmax = ci.upper
+    ),
+    height = 0.18,
+    linewidth = 0.5
+  ) +
+  geom_point(
+    aes(shape = pvalue < 0.05),
+    size = 2.8
+  ) +
+  geom_text(
+    aes(label = sig),
+    nudge_x = 0.04,
+    size = 4
+  ) +
+  facet_grid(
+    outcome_group ~ .,
+    scales = "free_y",
+    space = "free_y"
+  ) +
+  labs(
+    x = "Standardized parameter estimate",
+    y = NULL,
+    title = "SEM regression paths",
+    subtitle = "Only regression paths are shown; bars show standardized 95% CIs"
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    plot.title = element_text(face = "bold", size = 14),
+    plot.subtitle = element_text(size = 10),
+    strip.text.y = element_text(face = "bold", angle = 0),
+    strip.background = element_rect(fill = "grey90", colour = "grey60"),
+    axis.text.y = element_text(size = 8.5),
+    axis.title.x = element_text(face = "bold"),
+    panel.grid.major.y = element_blank(),
+    panel.grid.minor = element_blank(),
+    legend.position = "none"
+  )
+
+p_std_ci
+
+ggsave(
+  "SEM_regression_paths_forest_plot_standardized_CI.pdf",
+  p_std_ci,
+  width = 8.5,
+  height = 10,
+  units = "in"
+)
+
+ggsave(
+  "SEM_regression_paths_forest_plot_standardized_CI.png",
+  p_std_ci,
+  width = 8.5,
+  height = 10,
+  units = "in",
+  dpi = 600
+)
+
+# ------------------------------------------------------------
+# 3) MODEL 2: 2 months -> 6 months
+#    Adds:
+#      - infl6_pc1 ~ Perm6
+# ------------------------------------------------------------
+model_2_6_refined <- "
+# -------------------------
+# Illness burden in interval 2-6m
+# -------------------------
+Ill26_tz ~ WAZ2 + CTX + age + sex
+
+# -------------------------
+# Gut biology in interval 2-6m
+# -------------------------
+Perm6 ~ WAZ2 + Ill26_tz + CTX + age + sex + Perm2
+cd14_6 ~ Perm6 + Ill26_tz + CTX + age + sex + cd14_2
+
+# -------------------------
+# 6m inflammation
+# preferred added path: infl6_pc1 ~ Perm6
+# -------------------------
+infl6_pc1 ~ Perm6 + cd14_6 + Ill26_tz + CTX + age + sex + infl2_pc1
+infl6_pc2 ~ cd14_6 + Ill26_tz + CTX + age + sex + infl2_pc2
+
+# -------------------------
+# 6m growth mediators
+# -------------------------
+gm6_pc1 ~ infl6_pc1 + infl6_pc2 + age + sex + gm2_pc1 + gm2_pc2 + gm2_pc3 
+gm6_pc2 ~ infl6_pc1 + sex  + gm2_pc2  
+gm6_pc3 ~ infl6_pc1  + age + sex  + gm2_pc2 + gm2_pc3 
+
+# -------------------------
+# 6m WAZ outcome
+# -------------------------
+WAZ6 ~ WAZ2 + Ill26_tz + infl6_pc1  +
+       gm6_pc1   + age + sex 
+
+# -------------------------
+# Within-timepoint residual covariances
+# -------------------------
+
+cd14_6	~~	infl6_pc2
+infl6_pc1	~~	gm6_pc3
+Perm6	~~	gm6_pc2
+WAZ2	~~	age
+gm6_pc3	~~	age
+
+# -------------------------
+# Randomization independence constraints
+# -------------------------
+CTX ~~ 0*WAZ2
+CTX ~~ 0*age
+CTX ~~ 0*sex
+"
+
+fit_2_6_refined <- sem(
+  model_2_6_refined,
+  data = df_sem,
+  missing = "fiml",
+  estimator = "MLR",
+  fixed.x = FALSE,
+  meanstructure = TRUE
+)
+
+cat('\n================ MODEL 2 -> 6 MONTHS (REFINED) ================\n')
+summary(fit_2_6_refined, standardized = TRUE, fit.measures = TRUE, rsquare = TRUE)
+
+fitmeasures(
+  fit_2_6_refined,
+  c("chisq.scaled", "df.scaled", "pvalue.scaled",
+    "cfi.robust", "tli.robust", "rmsea.robust", "srmr",
+    "aic", "bic")
+)
+
+pe_2_6_refined  <- parameterEstimates(fit_2_6_refined, standardized = TRUE, ci = TRUE)
+std_2_6_refined <- standardizedSolution(fit_2_6_refined)
+vt_2_6_refined  <- varTable(fit_2_6_refined)
+mi_2_6_refined  <- modindices(fit_2_6_refined)
+
+write.csv(as.data.frame(pe_2_6_refined),  "SEM_2_6_refined_parameterEstimates.csv", row.names = FALSE)
+write.csv(as.data.frame(std_2_6_refined), "SEM_2_6_refined_standardizedSolution.csv", row.names = FALSE)
+write.csv(as.data.frame(vt_2_6_refined),  "SEM_2_6_refined_varTable.csv", row.names = FALSE)
+write.csv(as.data.frame(mi_2_6_refined),  "SEM_2_6_refined_modindices.csv", row.names = FALSE)
+
+# ------------------------------------------------------------
+# 4) Fit comparison
+# ------------------------------------------------------------
+fit_compare_refined <- tibble(
+  model = c("0_to_2_refined", "2_to_6_refined"),
+  chisq_scaled = c(
+    fitmeasures(fit_0_2_refined, "chisq.scaled"),
+    fitmeasures(fit_2_6_refined, "chisq.scaled")
+  ),
+  df_scaled = c(
+    fitmeasures(fit_0_2_refined, "df.scaled"),
+    fitmeasures(fit_2_6_refined, "df.scaled")
+  ),
+  pvalue_scaled = c(
+    fitmeasures(fit_0_2_refined, "pvalue.scaled"),
+    fitmeasures(fit_2_6_refined, "pvalue.scaled")
+  ),
+  cfi_robust = c(
+    fitmeasures(fit_0_2_refined, "cfi.robust"),
+    fitmeasures(fit_2_6_refined, "cfi.robust")
+  ),
+  tli_robust = c(
+    fitmeasures(fit_0_2_refined, "tli.robust"),
+    fitmeasures(fit_2_6_refined, "tli.robust")
+  ),
+  rmsea_robust = c(
+    fitmeasures(fit_0_2_refined, "rmsea.robust"),
+    fitmeasures(fit_2_6_refined, "rmsea.robust")
+  ),
+  srmr = c(
+    fitmeasures(fit_0_2_refined, "srmr"),
+    fitmeasures(fit_2_6_refined, "srmr")
+  ),
+  aic = c(
+    fitmeasures(fit_0_2_refined, "aic"),
+    fitmeasures(fit_2_6_refined, "aic")
+  ),
+  bic = c(
+    fitmeasures(fit_0_2_refined, "bic"),
+    fitmeasures(fit_2_6_refined, "bic")
+  )
+)
+
+fit_compare_refined
+write.csv(fit_compare_refined, "SEM_interval_model_fit_comparison_refined.csv", row.names = FALSE)
+
+
+# ============================================================
+# Forest plot: standardized estimates with standardized CIs
+# Regression paths only
+# ============================================================
+
+# ------------------------------------------------------------
+# 1. Get standardized solution with standardized CIs
+# ------------------------------------------------------------
+# For 2 -> 6 month model:
+std_sol <- standardizedSolution(
+  fit_2_6_refined,
+  se = TRUE,
+  zstat = TRUE,
+  pvalue = TRUE,
+  ci = TRUE
+) %>%
+  as_tibble()
+
+
+# ------------------------------------------------------------
+# 2. Keep regression paths only
+# ------------------------------------------------------------
+
+forest_df <- std_sol %>%
+  filter(op == "~") %>%
+  mutate(
+    path = paste0(rhs, " \u2192 ", lhs),
+
+    sig = case_when(
+      pvalue < 0.001 ~ "***",
+      pvalue < 0.01  ~ "**",
+      pvalue < 0.05  ~ "*",
+      pvalue < 0.10  ~ "\u2020",
+      TRUE ~ ""
+    ),
+
+    significance = case_when(
+      pvalue < 0.05 ~ "p < 0.05",
+      pvalue < 0.10 ~ "p < 0.10",
+      TRUE ~ "Not significant"
+    ),
+
+    outcome_group = lhs
+  ) %>%
+  arrange(outcome_group, est.std) %>%
+  mutate(
+    path = fct_inorder(path)
+  )
+
+forest_df
+
+# ------------------------------------------------------------
+# 3. Forest plot: all regression paths
+# ------------------------------------------------------------
+
+forest_plot_std_ci <- ggplot(
+  forest_df,
+  aes(x = est.std, y = path)
+) +
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    linewidth = 0.4
+  ) +
+  geom_errorbar(
+    aes(
+      xmin = ci.lower,
+      xmax = ci.upper
+    ),
+    width = 0.18,
+    linewidth = 0.5
+  ) +
+  geom_point(
+    aes(shape = pvalue < 0.05),
+    size = 2.8
+  ) +
+  geom_text(
+    aes(label = sig),
+    nudge_x = 0.04,
+    size = 4
+  ) +
+  facet_grid(
+    outcome_group ~ .,
+    scales = "free_y",
+    space = "free_y"
+  ) +
+  labs(
+    x = "Standardized parameter estimate",
+    y = NULL,
+    title = "Standardized regression paths from the 2–6 month SEM",
+    subtitle = "Only regression paths are shown; bars are standardized 95% confidence intervals"
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    plot.title = element_text(face = "bold", size = 14),
+    plot.subtitle = element_text(size = 10),
+    strip.text.y = element_text(face = "bold", angle = 0),
+    strip.background = element_rect(fill = "grey90", colour = "grey60"),
+    axis.text.y = element_text(size = 8.5),
+    axis.title.x = element_text(face = "bold"),
+    panel.grid.major.y = element_blank(),
+    panel.grid.minor = element_blank(),
+    legend.position = "none"
+  )
+
+forest_plot_std_ci
+
+# ------------------------------------------------------------
+# 4. Save plot
+# ------------------------------------------------------------
+
+ggsave(
+  "SEM_2_6_regression_paths_standardized_CI_forest_plot.pdf",
+  forest_plot_std_ci,
+  width = 8.5,
+  height = 11,
+  units = "in"
+)
+
+ggsave(
+  "SEM_2_6_regression_paths_standardized_CI_forest_plot.png",
+  forest_plot_std_ci,
+  width = 8.5,
+  height = 11,
+  units = "in",
+  dpi = 600
+)
+
+# ============================================================
+# Optional: significant regression paths only
+# ============================================================
+
+forest_sig_df <- std_sol %>%
+  filter(
+    op == "~",
+    pvalue < 0.05
+  ) %>%
+  mutate(
+    path = paste0(rhs, " \u2192 ", lhs),
+
+    sig = case_when(
+      pvalue < 0.001 ~ "***",
+      pvalue < 0.01  ~ "**",
+      pvalue < 0.05  ~ "*",
+      TRUE ~ ""
+    ),
+
+    outcome_group = lhs
+  ) %>%
+  arrange(outcome_group, est.std) %>%
+  mutate(
+    path = fct_inorder(path)
+  )
+
+forest_sig_plot_std_ci <- ggplot(
+  forest_sig_df,
+  aes(x = est.std, y = path)
+) +
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    linewidth = 0.4
+  ) +
+  geom_errorbar(
+    aes(
+      xmin = ci.lower,
+      xmax = ci.upper
+    ),
+    width = 0.18,
+    linewidth = 0.5
+  ) +
+  geom_point(size = 2.8) +
+  geom_text(
+    aes(label = sig),
+    nudge_x = 0.04,
+    size = 4
+  ) +
+  facet_grid(
+    outcome_group ~ .,
+    scales = "free_y",
+    space = "free_y"
+  ) +
+  labs(
+    x = "Standardized parameter estimate",
+    y = NULL,
+    title = "Significant standardized regression paths from the 2–6 month SEM",
+    subtitle = "Only regression paths with p < 0.05 are shown; bars are standardized 95% confidence intervals"
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    plot.title = element_text(face = "bold", size = 14),
+    plot.subtitle = element_text(size = 10),
+    strip.text.y = element_text(face = "bold", angle = 0),
+    strip.background = element_rect(fill = "grey90", colour = "grey60"),
+    axis.text.y = element_text(size = 8.5),
+    axis.title.x = element_text(face = "bold"),
+    panel.grid.major.y = element_blank(),
+    panel.grid.minor = element_blank(),
+    legend.position = "none"
+  )
+
+forest_sig_plot_std_ci
+
+ggsave(
+  "SEM_2_6_significant_regression_paths_standardized_CI_forest_plot.pdf",
+  forest_sig_plot_std_ci,
+  width = 8.5,
+  height = 8,
+  units = "in"
+)
+
+ggsave(
+  "SEM_2_6_significant_regression_paths_standardized_CI_forest_plot.png",
+  forest_sig_plot_std_ci,
+  width = 8.5,
+  height = 8,
+  units = "in",
+  dpi = 600
+)
+
+# ------------------------------------------------------------
+# 1. Extract standardized solutions with standardized CIs
+# ------------------------------------------------------------
+
+std_0_2 <- standardizedSolution(
+  fit_0_2_refined,
+  se = TRUE,
+  zstat = TRUE,
+  pvalue = TRUE,
+  ci = TRUE
+) %>%
+  as_tibble() %>%
+  mutate(window = "0–2m")
+
+std_2_6 <- standardizedSolution(
+  fit_2_6_refined,
+  se = TRUE,
+  zstat = TRUE,
+  pvalue = TRUE,
+  ci = TRUE
+) %>%
+  as_tibble() %>%
+  mutate(window = "2–6m")
+
+pretty_var <- c(
+  WAZ0      = "Enrolment WAZ",
+  WAZ2      = "WAZ at 2m",
+  WAZ6      = "WAZ at 6m",
+
+  Ill02_tz  = "Illness burden (0–2m)",
+  Ill26_tz  = "Illness burden (2–6m)",
+
+  Perm0     = "IFABP (0m)",
+  Perm2     = "IFABP (2m)",
+  Perm6     = "IFABP (6m)",
+
+  cd14_0    = "sCD14 (0m)",
+  cd14_2    = "sCD14 (2m)",
+  cd14_6    = "sCD14 (6m)",
+
+  infl0_pc1 = "SI PC1 (0m)",
+  infl0_pc2 = "SI PC2 (0m)",
+  infl2_pc1 = "SI PC1 (2m)",
+  infl2_pc2 = "SI PC2 (2m)",
+  infl6_pc1 = "SI PC1 (6m)",
+  infl6_pc2 = "SI PC2 (6m)",
+
+  gm0_pc1   = "GM PC1 (0m)",
+  gm0_pc2   = "GM PC2 (0m)",
+  gm0_pc3   = "GM PC3 (0m)",
+  gm2_pc1   = "GM PC1 (2m)",
+  gm2_pc2   = "GM PC2 (2m)",
+  gm2_pc3   = "GM PC3 (2m)",
+  gm6_pc1   = "GM PC1 (6m)",
+  gm6_pc2   = "GM PC2 (6m)",
+  gm6_pc3   = "GM PC3 (6m)",
+
+  CTX       = "CTX",
+  age       = "Age",
+  sex       = "Sex"
+)
+
+
+# ------------------------------------------------------------
+# 3. Organise SEM paths into biological domains
+# ------------------------------------------------------------
+
+make_forest_df <- function(std_df, window = c("0–2m", "2–6m"),
+                           show_only_significant = FALSE) {
+
+  window <- match.arg(window)
+
+  df <- std_df %>%
+    filter(op == "~")
+
+  if (show_only_significant) {
+    df <- df %>% filter(pvalue < 0.05)
+  }
+
+  df %>%
+    mutate(
+      window = window,
+
+      domain = case_when(
+        lhs %in% c("Ill02_tz", "Ill26_tz") ~ "Illness burden",
+        lhs %in% c("Perm2", "Perm6", "cd14_2", "cd14_6") ~
+          "Gut permeability and translocation",
+        lhs %in% c("infl2_pc1", "infl2_pc2", "infl6_pc1", "infl6_pc2") ~
+          "Systemic inflammation",
+        lhs %in% c("gm2_pc1", "gm2_pc2", "gm2_pc3",
+                   "gm6_pc1", "gm6_pc2", "gm6_pc3") ~
+          "Growth mediators",
+        lhs %in% c("WAZ2", "WAZ6") ~ "WAZ outcome",
+        TRUE ~ "Other"
+      ),
+
+      domain_order = case_when(
+        domain == "Illness burden" ~ 1,
+        domain == "Gut permeability and translocation" ~ 2,
+        domain == "Systemic inflammation" ~ 3,
+        domain == "Growth mediators" ~ 4,
+        domain == "WAZ outcome" ~ 5,
+        TRUE ~ 99
+      ),
+
+      lhs_order = case_when(
+        window == "0–2m" & lhs == "Ill02_tz" ~ 1,
+        window == "0–2m" & lhs == "Perm2" ~ 2,
+        window == "0–2m" & lhs == "cd14_2" ~ 3,
+        window == "0–2m" & lhs == "infl2_pc1" ~ 4,
+        window == "0–2m" & lhs == "infl2_pc2" ~ 5,
+        window == "0–2m" & lhs == "gm2_pc1" ~ 6,
+        window == "0–2m" & lhs == "gm2_pc2" ~ 7,
+        window == "0–2m" & lhs == "gm2_pc3" ~ 8,
+        window == "0–2m" & lhs == "WAZ2" ~ 9,
+
+        window == "2–6m" & lhs == "Ill26_tz" ~ 1,
+        window == "2–6m" & lhs == "Perm6" ~ 2,
+        window == "2–6m" & lhs == "cd14_6" ~ 3,
+        window == "2–6m" & lhs == "infl6_pc1" ~ 4,
+        window == "2–6m" & lhs == "infl6_pc2" ~ 5,
+        window == "2–6m" & lhs == "gm6_pc1" ~ 6,
+        window == "2–6m" & lhs == "gm6_pc2" ~ 7,
+        window == "2–6m" & lhs == "gm6_pc3" ~ 8,
+        window == "2–6m" & lhs == "WAZ6" ~ 9,
+        TRUE ~ 99
+      ),
+
+      rhs_order = case_when(
+        rhs %in% c("WAZ0", "WAZ2") ~ 1,
+        rhs %in% c("Perm0", "Perm2") ~ 2,
+        rhs %in% c("cd14_0", "cd14_2") ~ 3,
+        rhs %in% c("infl0_pc1", "infl2_pc1") ~ 4,
+        rhs %in% c("infl0_pc2", "infl2_pc2") ~ 5,
+        rhs %in% c("gm0_pc1", "gm2_pc1") ~ 6,
+        rhs %in% c("gm0_pc2", "gm2_pc2") ~ 7,
+        rhs %in% c("gm0_pc3", "gm2_pc3") ~ 8,
+        rhs %in% c("Ill02_tz", "Ill26_tz") ~ 9,
+        rhs == "CTX" ~ 10,
+        rhs == "age" ~ 11,
+        rhs == "sex" ~ 12,
+        TRUE ~ 99
+      ),
+
+      lhs_lab = recode(lhs, !!!pretty_var),
+      rhs_lab = recode(rhs, !!!pretty_var),
+
+      path_label = paste0(rhs_lab, " \u2192 ", lhs_lab),
+
+      sig_group = ifelse(pvalue < 0.05, "p < 0.05", "p \u2265 0.05")
+    ) %>%
+    filter(domain != "Other") %>%
+    arrange(domain_order, lhs_order, rhs_order)
+}
+
+
+
+# ------------------------------------------------------------
+# 4. Build data
+# ------------------------------------------------------------
+
+show_only_significant <- FALSE
+
+forest_0_2 <- make_forest_df(
+  std_0_2,
+  window = "0–2m",
+  show_only_significant = show_only_significant
+)
+
+forest_2_6 <- make_forest_df(
+  std_2_6,
+  window = "2–6m",
+  show_only_significant = show_only_significant
+)
+
+# ------------------------------------------------------------
+# 5. Common x-axis limits and CI truncation
+# ------------------------------------------------------------
+
+all_estimates <- c(
+  forest_0_2$est.std,
+  forest_2_6$est.std
+)
+
+all_ci_bounds <- c(
+  forest_0_2$ci.lower, forest_0_2$ci.upper,
+  forest_2_6$ci.lower, forest_2_6$ci.upper
+)
+
+max_abs_est <- max(abs(all_estimates), na.rm = TRUE)
+
+ci_cap <- quantile(abs(all_ci_bounds), probs = 0.95, na.rm = TRUE)
+
+x_cap <- max(ci_cap, max_abs_est + 0.08)
+
+ x_min <- -0.75
+ x_max <-  0.90
+
+truncate_ci <- function(df) {
+  df %>%
+    mutate(
+            est_plot = est.std,
+
+      # Truncate only CI bars
+      ci_low_plot = pmax(ci.lower, x_min),
+      ci_high_plot = pmin(ci.upper, x_max),
+
+      lower_trunc = ci.lower < x_min,
+      upper_trunc = ci.upper > x_max
+    )
+}
+
+forest_0_2 <- truncate_ci(forest_0_2)
+forest_2_6 <- truncate_ci(forest_2_6)
+
+order_mode <- "signed_effect"
+
+order_domain_paths <- function(df,
+                               order_mode = c("signed_effect",
+                                              "significance",
+                                              "combined")) {
+
+  order_mode <- match.arg(order_mode)
+
+  if (order_mode == "signed_effect") {
+    df <- df %>%
+      arrange(
+        desc(est.std),   # most positive first, most negative last
+        pvalue
+      )
+  }
+
+  if (order_mode == "significance") {
+    df <- df %>%
+      arrange(
+        pvalue,
+        desc(est.std)
+      )
+  }
+
+  if (order_mode == "combined") {
+    df <- df %>%
+      mutate(sig_first = ifelse(pvalue < 0.05, 1, 0)) %>%
+      arrange(
+        desc(sig_first),
+        desc(est.std),
+        pvalue
+      ) %>%
+      select(-sig_first)
+  }
+
+  df
+}
+
+# ------------------------------------------------------------
+# 6. Make a single domain-specific forest plot
+# ------------------------------------------------------------
+
+make_domain_plot <- function(df, domain_name, panel_title = NULL,
+                             show_x_axis = FALSE) {
+
+  df_d <- df %>%
+    filter(domain == domain_name) %>%
+    arrange(lhs_order, rhs_order)
+
+  if (nrow(df_d) == 0) {
+    return(
+      ggdraw() +
+        draw_label(
+          paste0("No paths for ", domain_name),
+          size = 9,
+          hjust = 0
+        )
+    )
+  }
+
+  df_d <- df_d %>%
+    order_domain_paths(order_mode = order_mode) %>%
+    mutate(
+      path_label_wrapped = str_wrap(path_label, width = 48),
+      row_id = seq_len(n())
+    )
+
+  # Make first row appear at the top
+  df_d$row_id <- factor(df_d$row_id, levels = rev(df_d$row_id))
+
+  label_map <- df_d$path_label_wrapped
+  names(label_map) <- df_d$row_id
+
+  x_lab <- if (show_x_axis) "Standardized estimate" else ""
+
+  p <- ggplot(
+    df_d,
+    aes(x = est_plot, y = row_id)
+  ) +
+    geom_vline(
+      xintercept = 0,
+      linetype = "dashed",
+      linewidth = 0.35,
+      colour = "grey45"
+    ) +
+    geom_segment(
+      aes(
+        x = ci_low_plot,
+        xend = ci_high_plot,
+        y = row_id,
+        yend = row_id
+      ),
+      linewidth = 0.45,
+      colour = "grey35"
+    ) +
+    geom_point(
+      aes(fill = sig_group),
+      shape = 21,
+      size = 2.5,
+      stroke = 0.35,
+      colour = "black"
+    ) +
+    geom_text(
+      data = df_d %>% filter(lower_trunc),
+      aes(x = x_min, y = row_id),
+      label = "<",
+      hjust = 1.05,
+      size = 3.2
+    ) +
+    geom_text(
+      data = df_d %>% filter(upper_trunc),
+      aes(x = x_max, y = row_id),
+      label = ">",
+      hjust = -0.05,
+      size = 3.2
+    ) +
+    scale_y_discrete(labels = label_map) +
+    scale_fill_manual(
+      values = c("p < 0.05" = "black", "p \u2265 0.05" = "white"),
+      drop = FALSE
+    ) +
+    coord_cartesian(
+  xlim = c(x_min, x_max),
+  clip = "off"
+) +
+scale_x_continuous(
+  breaks = scales::pretty_breaks(n = 5)
+) +
+    labs(
+      title = panel_title,
+      x = x_lab,
+      y = NULL,
+      fill = NULL
+    ) +
+    theme_bw(base_size = 10) +
+    theme(
+      plot.title = element_text(face = "bold", size = 11, hjust = 0.5),
+      axis.text.y = element_text(size = 10, face = "bold"),
+      axis.title.x = element_text(face = "bold", size = 9),
+      panel.grid.major.y = element_blank(),
+      panel.grid.minor = element_blank(),
+      legend.position = "none",
+      plot.margin = margin(2, 10, 2, 2)
+    )
+
+  if (!show_x_axis) {
+    p <- p +
+      theme(
+        axis.text.x = element_blank(),
+        axis.title.x = element_blank(),
+        axis.ticks.x = element_blank()
+      )
+  } else {
+    p <- p +
+      theme(
+        axis.text.x = element_text(size = 8.5),
+        axis.ticks.x = element_line()
+      )
+  }
+
+  p
+}
+
+# ============================================================
+# 7. Create separate header plots and body plots
+#    so all grey header bars have identical height
+# ============================================================
+
+domains <- c(
+  "Illness burden",
+  "Gut permeability and translocation",
+  "Systemic inflammation",
+  "Growth mediators",
+  "WAZ outcome"
+)
+
+# ============================================================
+# Panel labels A-J
+# A = Illness burden, 0–2m
+# B = Illness burden, 2–6m
+# C = Gut permeability/translocation, 0–2m
+# D = Gut permeability/translocation, 2–6m
+# E = Systemic inflammation, 0–2m
+# F = Systemic inflammation, 2–6m
+# G = Growth mediators, 0–2m
+# H = Growth mediators, 2–6m
+# I = WAZ outcome, 0–2m
+# J = WAZ outcome, 2–6m
+# ============================================================
+
+panel_labels <- tibble(
+  domain = domains,
+  left_label  = c("A", "C", "E", "G", "I"),
+  right_label = c("B", "D", "F", "H", "J")
+)
+
+add_panel_label <- function(p, label) {
+  ggdraw(p) +
+    draw_label(
+      label,
+      x = 0.05,
+      y = 0.99,
+      hjust = 1,
+      vjust = 1,
+      fontface = "bold",
+      size = 25
+    )
+}
+
+# -----------------------------
+# A. Domain header plot
+# -----------------------------
+make_domain_header <- function(domain_name) {
+  ggdraw() +
+    draw_label(
+      domain_name,
+      x = 0.5,
+      y = 0.5,
+      hjust = 0.5,
+      vjust = 0.5,
+      fontface = "bold",
+      size = 20
+    ) +
+    theme(
+      plot.background = element_rect(fill = "grey92", colour = NA),
+      plot.margin = margin(2, 4, 2, 4)
+    )
+}
+# -----------------------------
+# B. Domain body plot (left + right)
+# -----------------------------
+make_domain_pair <- function(domain_name,
+                             show_column_titles = FALSE,
+                             show_x_axis = FALSE) {
+
+  left_title  <- if (show_column_titles) "0–2 months" else ""
+  right_title <- if (show_column_titles) "2–6 months" else ""
+
+  # Get correct A-J labels for this biology domain
+  lab_row <- panel_labels %>%
+    filter(domain == domain_name)
+
+  left_panel_label  <- lab_row$left_label
+  right_panel_label <- lab_row$right_label
+
+  p_left <- make_domain_plot(
+    forest_0_2,
+    domain_name = domain_name,
+    panel_title = left_title,
+    show_x_axis = show_x_axis
+  ) %>%
+    add_panel_label(left_panel_label)
+
+  p_right <- make_domain_plot(
+    forest_2_6,
+    domain_name = domain_name,
+    panel_title = right_title,
+    show_x_axis = show_x_axis
+  ) %>%
+    add_panel_label(right_panel_label)
+
+  plot_grid(
+    p_left,
+    p_right,
+    ncol = 2,
+    align = "hv",
+    axis = "tb",
+    rel_widths = c(1, 1)
+  )
+}
+
+# ============================================================
+# 8. Build alternating list: header, body, header, body, ...
+# ============================================================
+
+# Count max rows in each domain across the two windows
+domain_counts <- map_dbl(domains, function(d) {
+  max(
+    sum(forest_0_2$domain == d),
+    sum(forest_2_6$domain == d)
+  )
+})
+
+names(domain_counts) <- domains
+
+min_rows_per_block <- 7
+body_heights <- pmax(domain_counts, min_rows_per_block)
+
+body_heights["WAZ outcome"] <- body_heights["WAZ outcome"] + 3
+
+header_height <- 1.2
+
+plot_list <- list()
+rel_heights <- c()
+
+for (i in seq_along(domains)) {
+
+  d <- domains[i]
+
+  # Header
+  plot_list[[length(plot_list) + 1]] <- make_domain_header(d)
+  rel_heights <- c(rel_heights, header_height)
+
+  # Body
+  plot_list[[length(plot_list) + 1]] <- make_domain_pair(
+    domain_name = d,
+    show_column_titles = (i == 1),
+    show_x_axis = (i == length(domains))
+  )
+  rel_heights <- c(rel_heights, body_heights[i])
+}
+
+forest_blocks <- plot_grid(
+  plotlist = plot_list,
+  ncol = 1,
+  align = "v",
+  rel_heights = rel_heights
+)
+
+legend_plot <- ggplot(
+  tibble(
+    x = c(1, 2),
+    y = c(1, 1),
+    sig_group = c("p < 0.05", "p \u2265 0.05")
+  ),
+  aes(x = x, y = y, fill = sig_group)
+) +
+  geom_point(
+    shape = 21,
+    size = 3,
+    colour = "black"
+  ) +
+  scale_fill_manual(
+    values = c("p < 0.05" = "black", "p \u2265 0.05" = "white")
+  ) +
+  theme_void() +
+  theme(
+    legend.position = "top",
+    legend.title = element_blank(),
+    legend.text = element_text(size = 9)
+  )
+
+legend <- get_legend(legend_plot)
+
+title_block <- ggdraw() +
+  draw_label(
+    "Forest plots for SEM regression paths",
+    fontface = "bold",
+    size = 15,
+    x = 0.5,
+    hjust = 0.5
+  )
+
+subtitle_block <- ggdraw() +
+  draw_label(
+    paste0(
+      "Left: 0–2m; right: 2–6m. Points show standardized estimates; bars show standardized 95% CIs. ",
+      "Very wide CIs are truncated at ",
+      sprintf("%.2f", x_min), " and ", sprintf("%.2f", x_max), "."
+    ),
+    size = 9.5,
+    x = 0.5,
+    hjust = 0.5
+  )
+
+combined_forest_blocks <- plot_grid(
+  title_block,
+  subtitle_block,
+  legend,
+  forest_blocks,
+  ncol = 1,
+  rel_heights = c(0.055, 0.055, 0.055, 1)
+)
+
+combined_forest_blocks
+
+
+row_height_in <- 0.28
+top_extra_in <- 1.8
+
+plot_height <- top_extra_in + sum(rel_heights) * row_height_in
+
+ggsave(
+  "SEM_forest_plots_growth.pdf",
+  combined_forest_blocks,
+  width = 15,
+  height = plot_height,
+  units = "in"
+)
+
+ggsave(
+  "SEM_forest_plots_growth.png",
+  combined_forest_blocks,
+  width = 15,
+  height = plot_height,
+  units = "in",
+  dpi = 600
+)
+
+# ============================================================
+# Export lavaan SEM output CSVs into one multi-tab Excel workbook
+# - README sheet first
+# - Only lavaan SEM outputs included
+# ============================================================
+
+
+out_xlsx <- "lavaan_SEM_results_workbook.xlsx"
+
+# ------------------------------------------------------------
+# 1. Define only the SEM/lavaan CSV outputs
+# ------------------------------------------------------------
+
+sem_files <- c(
+  "README" = NA,
+
+  "SEM_0_2_param_est" = "1SEM_0_2_refined_parameterEstimates.csv",
+  "SEM_0_2_std_sol"   = "1SEM_0_2_refined_standardizedSolution.csv",
+  "SEM_0_2_var_table" = "1SEM_0_2_refined_varTable.csv",
+  "SEM_0_2_mod_index" = "1SEM_0_2_refined_modindices.csv",
+
+  "SEM_2_6_param_est" = "SEM_2_6_refined_parameterEstimates.csv",
+  "SEM_2_6_std_sol"   = "SEM_2_6_refined_standardizedSolution.csv",
+  "SEM_2_6_var_table" = "SEM_2_6_refined_varTable.csv",
+  "SEM_2_6_mod_index" = "SEM_2_6_refined_modindices.csv",
+
+  "SEM_model_fit"     = "SEM_interval_model_fit_comparison_refined.csv"
+)
+
+# ------------------------------------------------------------
+# 2. Create workbook
+# ------------------------------------------------------------
+
+wb <- createWorkbook()
+
+header_style <- createStyle(
+  textDecoration = "bold",
+  fgFill = "black",
+  fontColour = "white",
+  border = "Bottom"
+)
+
+title_style <- createStyle(
+  textDecoration = "bold",
+  fontSize = 14
+)
+
+wrap_style <- createStyle(wrapText = TRUE, valign = "top")
+
+# ------------------------------------------------------------
+# 3. README sheet
+# ------------------------------------------------------------
+
+addWorksheet(wb, "README")
+
+readme <- data.frame(
+  Field = c(
+    "Workbook",
+    "Created",
+    "Purpose",
+    "Included outputs"
+  ),
+  Details = c(
+    out_xlsx,
+    as.character(Sys.time()),
+    "This workbook consolidates lavaan SEM outputs generated from the interval-specific SEM workflow.",
+    "Parameter estimates, standardized solutions, variable tables, modification indices, and model-fit comparison for the 0-2 month and 2-6 month SEMs."
+  )
+)
+
+writeData(wb, "README", readme, startRow = 1, startCol = 1)
+addStyle(wb, "README", header_style, rows = 1, cols = 1:2, gridExpand = TRUE)
+addStyle(wb, "README", wrap_style, rows = 2:(nrow(readme) + 1), cols = 1:2, gridExpand = TRUE)
+
+file_index <- data.frame(
+  Sheet = names(sem_files)[!is.na(sem_files)],
+  Source_CSV = unname(sem_files[!is.na(sem_files)]),
+  File_exists = file.exists(unname(sem_files[!is.na(sem_files)]))
+)
+
+writeData(wb, "README", file_index, startRow = 8, startCol = 1)
+addStyle(wb, "README", header_style, rows = 8, cols = 1:ncol(file_index), gridExpand = TRUE)
+
+setColWidths(wb, "README", cols = 1:3, widths = c(25, 55, 15))
+freezePane(wb, "README", firstActiveRow = 9)
+
+# ------------------------------------------------------------
+# 4. Add each lavaan SEM CSV as a separate worksheet
+# ------------------------------------------------------------
+
+for (sheet_name in names(sem_files)) {
+
+  csv_file <- sem_files[[sheet_name]]
+
+  if (is.na(csv_file)) next
+
+  if (!file.exists(csv_file)) {
+    warning("Skipping missing file: ", csv_file)
+    next
+  }
+
+  dat <- read.csv(
+    csv_file,
+    stringsAsFactors = FALSE,
+    check.names = FALSE
+  )
+
+  addWorksheet(wb, sheet_name)
+
+  writeDataTable(
+    wb,
+    sheet = sheet_name,
+    x = dat,
+    tableStyle = "TableStyleLight9",
+    withFilter = TRUE
+  )
+
+  addStyle(
+    wb,
+    sheet = sheet_name,
+    style = header_style,
+    rows = 1,
+    cols = 1:ncol(dat),
+    gridExpand = TRUE
+  )
+
+  freezePane(wb, sheet_name, firstActiveRow = 2)
+  setColWidths(wb, sheet_name, cols = 1:ncol(dat), widths = "auto")
+}
+
+# ------------------------------------------------------------
+# 5. Save workbook
+# ------------------------------------------------------------
+
+saveWorkbook(
+  wb,
+  file = out_xlsx,
+  overwrite = TRUE
+)
+
+message("Workbook created: ", normalizePath(out_xlsx))
+```
+
+
+```{r write all files}
+
+out_xlsx <- "SEM_generated_CSV_results_workbook.xlsx"
+
+
+result_files <- c(
+  "README" = NA,
+
+  "0-2_ParamEst" = "1SEM_0_2_refined_parameterEstimates.csv",
+  "0-2_StdSol"   = "1SEM_0_2_refined_standardizedSolution.csv",
+  "0-2_VarTable" = "1SEM_0_2_refined_varTable.csv",
+  "0-2_ModIndex" = "1SEM_0_2_refined_modindices.csv",
+
+  "2-6_ParamEst" = "SEM_2_6_refined_parameterEstimates.csv",
+  "2-6_StdSol"   = "SEM_2_6_refined_standardizedSolution.csv",
+  "2-6_VarTable" = "SEM_2_6_refined_varTable.csv",
+  "2-6_ModIndex" = "SEM_2_6_refined_modindices.csv",
+
+  "ModelFit"     = "SEM_interval_model_fit_comparison_refined.csv"
+)
+
+
+include_other_csvs <- TRUE
+
+if (include_other_csvs) {
+
+  all_csvs <- list.files(
+    path = ".",
+    pattern = "\\.csv$",
+    full.names = FALSE
+  )
+
+  already_listed <- na.omit(unname(result_files))
+
+  extra_csvs <- setdiff(all_csvs, already_listed)
+
+  if (length(extra_csvs) > 0) {
+    extra_names <- paste0("Extra_", tools::file_path_sans_ext(extra_csvs))
+
+    # Shorten extra sheet names to stay within Excel limits
+    extra_names <- gsub("[^A-Za-z0-9_\\-]", "_", extra_names)
+    extra_names <- substr(extra_names, 1, 31)
+
+    result_files <- c(
+      result_files,
+      setNames(extra_csvs, extra_names)
+    )
+  }
+}
+
+# ------------------------------------------------------------
+# 4. Helper function to create valid unique Excel sheet names
+# ------------------------------------------------------------
+
+make_excel_sheet_names <- function(x) {
+
+  x <- gsub("[\\[\\]\\*\\?/\\\\:]", "_", x)
+  x <- gsub("^\\s+|\\s+$", "", x)
+  x[x == ""] <- "Sheet"
+
+  out <- character(length(x))
+
+  for (i in seq_along(x)) {
+    base <- substr(x[i], 1, 31)
+    candidate <- base
+    counter <- 1
+
+    while (candidate %in% out) {
+      counter <- counter + 1
+      suffix <- paste0("_", counter)
+      candidate <- paste0(substr(base, 1, 31 - nchar(suffix)), suffix)
+    }
+
+    out[i] <- candidate
+  }
+
+  out
+}
+
+names(result_files) <- make_excel_sheet_names(names(result_files))
+
+wb <- createWorkbook()
+
+# Styles
+header_style <- createStyle(
+  textDecoration = "bold",
+  fgFill = "#D9EAF7",
+  border = "Bottom",
+  halign = "left"
+)
+
+title_style <- createStyle(
+  textDecoration = "bold",
+  fontSize = 14
+)
+
+note_style <- createStyle(
+  wrapText = TRUE,
+  valign = "top"
+)
+
+addWorksheet(wb, "README")
+
+csv_info <- data.frame(
+  Sheet = names(result_files)[!is.na(result_files)],
+  Source_CSV = unname(result_files[!is.na(result_files)]),
+  File_exists = file.exists(unname(result_files[!is.na(result_files)])),
+  Description = c(
+    "SEM 0-2 month model: unstandardized and standardized parameter estimates with confidence intervals",
+    "SEM 0-2 month model: standardized regression/covariance solution",
+    "SEM 0-2 month model: variable table and missingness/variance summary",
+    "SEM 0-2 month model: modification indices",
+    "SEM 2-6 month model: unstandardized and standardized parameter estimates with confidence intervals",
+    "SEM 2-6 month model: standardized regression/covariance solution",
+    "SEM 2-6 month model: variable table and missingness/variance summary",
+    "SEM 2-6 month model: modification indices",
+    "Comparison of fit statistics for the 0-2 month and 2-6 month SEMs",
+    rep(
+      "Additional CSV file found in working directory",
+      max(0, sum(!is.na(result_files)) - 9)
+    )
+  )[seq_len(sum(!is.na(result_files)))],
+  stringsAsFactors = FALSE
+)
+
+readme_top <- data.frame(
+  Field = c(
+    "Workbook",
+    "Created",
+    "Working directory",
+    "Purpose",
+    "Note"
+  ),
+  Details = c(
+    out_xlsx,
+    as.character(Sys.time()),
+    getwd(),
+    "This workbook consolidates generated CSV outputs from the SEM workflow into clearly labelled Excel tabs.",
+    "README is first. Each subsequent sheet corresponds to one CSV file generated by the analysis script."
+  ),
+  stringsAsFactors = FALSE
+)
+
+writeData(wb, "README", readme_top, startRow = 1, startCol = 1)
+addStyle(wb, "README", title_style, rows = 1, cols = 1, gridExpand = TRUE)
+addStyle(wb, "README", header_style, rows = 1, cols = 1:2, gridExpand = TRUE)
+
+writeData(wb, "README", csv_info, startRow = 9, startCol = 1)
+addStyle(wb, "README", header_style, rows = 9, cols = 1:ncol(csv_info), gridExpand = TRUE)
+addStyle(wb, "README", note_style, rows = 10:(10 + nrow(csv_info)), cols = 1:ncol(csv_info), gridExpand = TRUE)
+
+setColWidths(wb, "README", cols = 1:ncol(csv_info), widths = "auto")
+freezePane(wb, "README", firstActiveRow = 10)
+
+
+for (sheet_name in names(result_files)) {
+
+  csv_file <- result_files[[sheet_name]]
+
+  if (is.na(csv_file)) next
+
+  if (!file.exists(csv_file)) {
+    warning("CSV file not found and skipped: ", csv_file)
+    next
+  }
+
+  message("Adding sheet: ", sheet_name, " from ", csv_file)
+
+  dat <- read.csv(
+    csv_file,
+    stringsAsFactors = FALSE,
+    check.names = FALSE,
+    na.strings = c("", "NA", "NaN")
+  )
+
+  addWorksheet(wb, sheet_name)
+
+  writeDataTable(
+    wb,
+    sheet = sheet_name,
+    x = dat,
+    tableStyle = "TableStyleLight9",
+    withFilter = TRUE
+  )
+
+  if (nrow(dat) > 0) {
+    addStyle(
+      wb,
+      sheet = sheet_name,
+      style = header_style,
+      rows = 1,
+      cols = 1:ncol(dat),
+      gridExpand = TRUE
+    )
+  }
+
+  setColWidths(wb, sheet_name, cols = 1:ncol(dat), widths = "auto")
+  freezePane(wb, sheet_name, firstActiveRow = 2)
+}
+
+saveWorkbook(
+  wb,
+  file = out_xlsx,
+  overwrite = TRUE
+)
+
+message("Workbook created: ", normalizePath(out_xlsx))
+```
+
+
+
